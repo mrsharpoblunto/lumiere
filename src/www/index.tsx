@@ -20,6 +20,10 @@ function useIsMobile() {
   return isMobile;
 }
 
+function getVizTransitionSlug(vizName: string) {
+  return vizName.toLowerCase().replace(/[^a-z0-9_-]+/g, "-");
+}
+
 function useVizTransitionStyles(vizName: string | undefined) {
   React.useEffect(() => {
     if (!vizName) return;
@@ -33,7 +37,7 @@ function useVizTransitionStyles(vizName: string | undefined) {
       document.head.appendChild(styleElement);
     }
 
-    const transitionName = `${vizName.toLowerCase()}-viz-transition`;
+    const transitionName = `${getVizTransitionSlug(vizName)}-viz-transition`;
     styleElement.textContent = `
       :root::view-transition-new(${transitionName}) {
         animation: none;
@@ -195,11 +199,10 @@ function VisualizationItem({
     setAudio(false);
   }, []);
 
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     if (isFullscreen) {
       container?.style.setProperty("overflow", "hidden");
       return () => {
-        console.log("Cleanup");
         container?.style.removeProperty("background-color");
         container?.style.removeProperty("overflow");
       };
@@ -231,7 +234,7 @@ function VisualizationItem({
         audio={audio}
         style={
           {
-            viewTransitionName: `${viz.name.toLowerCase()}-viz-transition`,
+            viewTransitionName: `${getVizTransitionSlug(viz.name)}-viz-transition`,
           } as React.CSSProperties
         }
       />
@@ -243,7 +246,7 @@ function VisualizationItem({
           className="visualization-name"
           style={
             {
-              viewTransitionName: `${viz.name.toLowerCase()}-viz-name-transition`,
+              viewTransitionName: `${getVizTransitionSlug(viz.name)}-viz-name-transition`,
             } as React.CSSProperties
           }
         >
@@ -265,10 +268,10 @@ function VisualizationItem({
 function VisualizationList() {
   const visualizations = useVisualizations();
   const [hash, setHash] = useHash();
-  const [selected, setSelected] = React.useState(
-    visualizations.find((v) => v.name.toLowerCase() === hash.toLowerCase())
-  );
-  const [previousScrollY, setPreviousScrollY] = React.useState(0);
+  const selected = hash
+    ? visualizations.find((v) => v.name.toLowerCase() === hash.toLowerCase())
+    : undefined;
+  const previousScrollYRef = React.useRef(0);
   const [showCloseButton, setShowCloseButton] = React.useState(true);
   const isMobile = useIsMobile();
 
@@ -296,20 +299,28 @@ function VisualizationList() {
     };
   }, [isMobile, selected]);
 
-  React.useEffect(() => {
-    if (!selected) {
-      container?.scrollTo(0, previousScrollY);
-    }
-  }, [previousScrollY, selected]);
+  React.useLayoutEffect(() => {
+    if (!container || selected) return;
+
+    container.scrollTo(0, previousScrollYRef.current);
+
+    const handleScroll = () => {
+      previousScrollYRef.current = container.scrollTop;
+    };
+
+    container.addEventListener("scroll", handleScroll, { passive: true });
+    return () => {
+      container.removeEventListener("scroll", handleScroll);
+    };
+  }, [selected]);
 
   const handleSelect = React.useCallback(
     (viz: IVisualization | undefined) => {
       const doSelect = () => {
-        setSelected(viz);
-        setHash(viz?.name || "");
         if (viz) {
-          setPreviousScrollY(container?.scrollTop || 0);
+          previousScrollYRef.current = container?.scrollTop || 0;
         }
+        setHash(viz?.name || "");
       };
       if ((document as any).startViewTransition) {
         (document as any).startViewTransition(() =>
@@ -319,7 +330,7 @@ function VisualizationList() {
         doSelect();
       }
     },
-    [container, selected, setSelected, setPreviousScrollY]
+    [setHash]
   );
 
   if (selected) {
@@ -328,7 +339,11 @@ function VisualizationList() {
         className="fullscreen-container"
         onClick={() => handleSelect(undefined)}
       >
-        <VisualizationItem viz={selected} isFullscreen={true} />
+        <VisualizationItem
+          key={selected.name}
+          viz={selected}
+          isFullscreen={true}
+        />
         <CloseButton
           visible={showCloseButton}
           onClick={(e) => {
