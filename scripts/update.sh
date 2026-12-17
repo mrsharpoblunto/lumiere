@@ -2,6 +2,11 @@
 
 set -e
 
+export PATH="$HOME/.cargo/bin:$HOME/.local/share/fnm:$PATH"
+if command -v fnm >/dev/null 2>&1; then
+    eval "$(fnm env)"
+fi
+
 echo "Checking for remote changes..."
 
 git fetch
@@ -34,6 +39,9 @@ fi
 
 echo "Installing dependencies..."
 npm install
+
+echo "Building native Rust renderer..."
+npm run build:renderer
 
 echo "Building client..."
 npm run build:client

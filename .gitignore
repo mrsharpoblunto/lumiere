@@ -2,5 +2,7 @@ node_modules
 ssl
 persist
 dist
+target
+src/shared/wasm
 .DS_Store
 .wrangler

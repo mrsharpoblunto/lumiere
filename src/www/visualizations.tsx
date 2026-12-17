@@ -1,7 +1,6 @@
-import visualizations from "../shared/viz/index.ts";
+import { loadVisualizations } from "../shared/viz/index.ts";
 import { MATRIX_WIDTH, MATRIX_HEIGHT } from "../shared/config.ts";
 import { IVisualization } from "../shared/viz/visualization-type.ts";
-import { Backbuffer } from "../shared/viz/back-buffer.ts";
 import { IAudioPlayer } from "../shared/audio-player-type.ts";
 import { CanvasOutput } from "./canvas-output.ts";
 import { BrowserAudio, NullAudio } from "./browser-audio.ts";
@@ -10,9 +9,31 @@ import { FastAverageColor, FastAverageColorResult } from "fast-average-color";
 import React from "react";
 
 export function useVisualizations() {
-  const [viz] = React.useState(() =>
-    visualizations(MATRIX_WIDTH, MATRIX_HEIGHT)
-  );
+  const [viz, setViz] = React.useState<IVisualization[]>([]);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    let created: IVisualization[] = [];
+
+    loadVisualizations(MATRIX_WIDTH, MATRIX_HEIGHT)
+      .then((loaded) => {
+        if (cancelled) {
+          loaded.forEach((v) => v.free?.());
+          return;
+        }
+        created = loaded;
+        setViz(loaded);
+      })
+      .catch((err) => {
+        console.error("Failed to initialize WASM visualizations:", err);
+      });
+
+    return () => {
+      cancelled = true;
+      created.forEach((v) => v.free?.());
+    };
+  }, []);
+
   return viz;
 }
 
@@ -71,7 +92,6 @@ export function Visualization(props: {
 
     const fac = new FastAverageColor();
 
-    const backbuffer = new Backbuffer(MATRIX_WIDTH, MATRIX_HEIGHT);
     const output = new CanvasOutput(
       MATRIX_WIDTH,
       MATRIX_HEIGHT,
@@ -96,8 +116,8 @@ export function Visualization(props: {
         const t = new Date().getTime();
         const dt = t - now;
         now = t;
-        viz.run(backbuffer, player, locationService, dt, t);
-        backbuffer.present(output);
+        viz.render(output.rgbaBuffer, player, locationService, dt, t);
+        output.present();
         if (calculateAverageColor) {
           fac
             .getColorAsync(canvasRef.current, { algorithm: "dominant" })
