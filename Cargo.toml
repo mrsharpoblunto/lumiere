@@ -3,7 +3,7 @@ resolver = "2"
 members = [
     "rust/lumiere-core",
     "rust/lumiere-wasm",
-    "rust/lumiere-renderer",
+    "rust/lumiere",
 ]
 
 [profile.release]

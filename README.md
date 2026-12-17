@@ -15,8 +15,8 @@ Control an LED matrix for an animated display on a Raspberry Pi. If you want to 
 - To install, run `./scripts/setup.sh`
 - Turn off onboard sound by setting `dtparam=audio=off` in `/boot/firmware/config.txt`
     - NOTE: you may also need to add `blacklist snd_bcm2835` to `/etc/modprobe.d/raspi-blacklist.conf`
-- Add to HomeKit by entering the pin `HOMEKIT_PINCODE` located in `src/server/config.ts`
-- Navigate to the webUI on https://<address_of_pi/
+- Add to HomeKit by entering the pin `031-45-155` (configurable via `LUMIERE_HOMEKIT_PIN`)
+- Build the client web UI with `npm run build:client` (producing `dist/client/`), which the Rust `lumiere` binary serves at `https://<address_of_pi>/`
 
 ![Web UI](/screenshot.png)
 
@@ -112,13 +112,11 @@ sudo chmod -R g+rX /etc/letsencrypt/live
 sudo chmod -R g+rX /etc/letsencrypt/archive
 ```
 
-- Update src/server/config.mjs SSL_KEY and SSL_CERT paths
+- Set `LUMIERE_SSL_KEY` and `LUMIERE_SSL_CERT` in `/etc/systemd/system/lumiere.service`:
 
-```
-export const SSL_KEY =
-  '/etc/letsencrypt/live/yourdomain.com/privkey.pem';
-export const SSL_CERT =
-  '/etc/letsencrypt/live/yourdomain.com/fullchain.pem';
+```ini
+Environment=LUMIERE_SSL_KEY=/etc/letsencrypt/live/yourdomain.com/privkey.pem
+Environment=LUMIERE_SSL_CERT=/etc/letsencrypt/live/yourdomain.com/fullchain.pem
 ```
 
 - Add an update renewal hook at `/etc/letsencrypt/renewal-hooks/post/restart-lumiere.sh`
