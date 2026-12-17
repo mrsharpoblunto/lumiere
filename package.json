@@ -6,10 +6,10 @@
   "scripts": {
     "test": "cargo test --workspace",
     "build:wasm": "wasm-pack build rust/lumiere-wasm --target web --release --out-dir ../../src/shared/wasm",
-    "build:renderer": "cargo build --release -p lumiere-renderer",
+    "build:server": "cargo build --release -p lumiere",
     "build:client": "npm run build:wasm && rimraf dist/client/ && tsc && vite build --mode client",
     "build:www": "npm run build:wasm && rimraf dist/www/ && tsc && vite build --mode www",
-    "server": "node src/server/index.ts",
+    "server": "cargo run --release -p lumiere",
     "dev:client": "npm run build:wasm && vite --port 3001 --mode client",
     "dev:www": "npm run build:wasm && vite --port 3001 --mode www",
     "typecheck": "tsc --noEmit"
@@ -24,30 +24,9 @@
     "url": "https://github.com/mrsharpoblunto/lumiere/issues"
   },
   "homepage": "https://github.com/mrsharpoblunto/lumiere#readme",
-  "dependencies": {
-    "body-parser": "^1.19.0",
-    "compression": "^1.7.4",
-    "cookie-parser": "^1.4.5",
-    "errorhandler": "^1.5.1",
-    "express": "^5.1.0",
-    "hap-nodejs": "^0.11.2",
-    "morgan": "^1.10.0",
-    "node-fetch": "^2.6.1",
-    "node-persist": "^3.1.0",
-    "uuid": "^11.1.0",
-    "winston": "^3.3.3"
-  },
   "devDependencies": {
     "@fsouza/prettierd": "^0.26.1",
-    "@types/body-parser": "^1.19.5",
-    "@types/compression": "^1.7.5",
-    "@types/cookie-parser": "^1.4.6",
-    "@types/errorhandler": "^1.5.3",
-    "@types/express": "^5.0.2",
-    "@types/morgan": "^1.9.9",
     "@types/node": "^20.10.5",
-    "@types/node-fetch": "^2.6.9",
-    "@types/node-persist": "^3.1.5",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "fast-average-color": "^9.5.0",

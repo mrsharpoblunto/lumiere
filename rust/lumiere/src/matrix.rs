@@ -1,0 +1,422 @@
+use crate::audio::AudioPlayer;
+use lumiere_core::backbuffer::Backbuffer;
+use lumiere_core::viz::{create_visualizations, FrameContext, Visualization};
+use lumiere_core::{MATRIX_HEIGHT, MATRIX_WIDTH};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub enum MatrixCmd {
+    SetState { visualization: usize, on: bool },
+    Identify,
+    Shutdown,
+}
+
+#[derive(Clone)]
+pub struct MatrixHandle {
+    tx: Sender<MatrixCmd>,
+}
+
+impl MatrixHandle {
+    pub fn set_state(&self, visualization: usize, on: bool) {
+        let _ = self.tx.send(MatrixCmd::SetState { visualization, on });
+    }
+
+    pub fn identify(&self) {
+        let _ = self.tx.send(MatrixCmd::Identify);
+    }
+
+    pub fn shutdown(&self) {
+        let _ = self.tx.send(MatrixCmd::Shutdown);
+    }
+}
+
+fn local_utc_offset_secs() -> i32 {
+    unsafe {
+        let mut now: libc::time_t = 0;
+        libc::time(&mut now);
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&now, &mut tm).is_null() {
+            0
+        } else {
+            tm.tm_gmtoff as i32
+        }
+    }
+}
+
+fn unix_time_ms() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64() * 1000.0)
+        .unwrap_or(0.0)
+}
+
+trait LedOutput {
+    fn width(&self) -> usize;
+    fn height(&self) -> usize;
+    fn present(&mut self, rgb: &[u8]);
+    fn fill(&mut self, r: u8, g: u8, b: u8);
+    fn clear(&mut self);
+}
+
+struct NullLedOutput {
+    width: usize,
+    height: usize,
+}
+
+impl LedOutput for NullLedOutput {
+    fn width(&self) -> usize {
+        self.width
+    }
+    fn height(&self) -> usize {
+        self.height
+    }
+    fn present(&mut self, _rgb: &[u8]) {}
+    fn fill(&mut self, _r: u8, _g: u8, _b: u8) {}
+    fn clear(&mut self) {}
+}
+
+#[cfg(all(target_os = "linux", any(target_arch = "arm", target_arch = "aarch64")))]
+mod pi_matrix {
+    use super::LedOutput;
+    use rpi_led_matrix::{LedCanvas, LedColor, LedMatrix, LedMatrixOptions, LedRuntimeOptions};
+
+    pub struct PiLedOutput {
+        matrix: LedMatrix,
+        canvas: Option<LedCanvas>,
+        width: usize,
+        height: usize,
+    }
+
+    impl PiLedOutput {
+        pub fn new(width: usize, height: usize, production: bool) -> Result<Self, String> {
+            let mut opts = LedMatrixOptions::new();
+            opts.set_rows(height as u32);
+            opts.set_cols(width as u32);
+            opts.set_hardware_mapping("adafruit-hat-pwm");
+            opts.set_hardware_pulsing(production);
+            opts.set_pwm_lsb_nanoseconds(130);
+            opts.set_pwm_dither_bits(0);
+            opts.set_refresh_rate(false);
+
+            let mut rt_opts = LedRuntimeOptions::new();
+            rt_opts.set_drop_privileges(false);
+            rt_opts.set_gpio_slowdown(3);
+
+            let matrix = LedMatrix::new(Some(opts), Some(rt_opts)).map_err(|e| e.to_string())?;
+            let canvas = matrix.offscreen_canvas();
+            let (cw, ch) = canvas.canvas_size();
+            Ok(Self {
+                matrix,
+                canvas: Some(canvas),
+                width: cw as usize,
+                height: ch as usize,
+            })
+        }
+    }
+
+    impl LedOutput for PiLedOutput {
+        fn width(&self) -> usize {
+            self.width
+        }
+
+        fn height(&self) -> usize {
+            self.height
+        }
+
+        fn present(&mut self, rgb: &[u8]) {
+            let mut canvas = self.canvas.take().expect("canvas missing");
+            let w = self.width;
+            let h = self.height;
+            for y in 0..h {
+                let row_off = y * w * 3;
+                for x in 0..w {
+                    let idx = row_off + x * 3;
+                    canvas.set(
+                        x as i32,
+                        y as i32,
+                        &LedColor {
+                            red: rgb[idx],
+                            green: rgb[idx + 1],
+                            blue: rgb[idx + 2],
+                        },
+                    );
+                }
+            }
+            self.canvas = Some(self.matrix.swap(canvas));
+        }
+
+        fn fill(&mut self, r: u8, g: u8, b: u8) {
+            let mut canvas = self.canvas.take().expect("canvas missing");
+            canvas.fill(&LedColor {
+                red: r,
+                green: g,
+                blue: b,
+            });
+            self.canvas = Some(self.matrix.swap(canvas));
+        }
+
+        fn clear(&mut self) {
+            let mut canvas = self.canvas.take().expect("canvas missing");
+            canvas.clear();
+            self.canvas = Some(self.matrix.swap(canvas));
+        }
+    }
+}
+
+fn create_output(headless: bool, production: bool) -> Result<Box<dyn LedOutput>, String> {
+    if headless {
+        return Ok(Box::new(NullLedOutput {
+            width: MATRIX_WIDTH,
+            height: MATRIX_HEIGHT,
+        }));
+    }
+
+    #[cfg(all(target_os = "linux", any(target_arch = "arm", target_arch = "aarch64")))]
+    {
+        Ok(Box::new(pi_matrix::PiLedOutput::new(
+            MATRIX_WIDTH,
+            MATRIX_HEIGHT,
+            production,
+        )?))
+    }
+
+    #[cfg(not(all(target_os = "linux", any(target_arch = "arm", target_arch = "aarch64"))))]
+    {
+        let _ = production;
+        eprintln!("Non-Pi platform detected; running with null LED output");
+        Ok(Box::new(NullLedOutput {
+            width: MATRIX_WIDTH,
+            height: MATRIX_HEIGHT,
+        }))
+    }
+}
+
+struct RenderWorker {
+    output: Box<dyn LedOutput>,
+    backbuffer: Backbuffer,
+    visualizations: Vec<Box<dyn Visualization>>,
+    audio: AudioPlayer,
+    identifying: Arc<AtomicBool>,
+    visualization: usize,
+    on: bool,
+    last_queued_audio: Option<&'static str>,
+    latitude: f64,
+    longitude: f64,
+    frame_duration: Duration,
+}
+
+impl RenderWorker {
+    fn apply_state(&mut self, visualization: usize, on: bool) {
+        let prev_on = self.on;
+        let prev_viz = self.visualization;
+        let clamped = if self.visualizations.is_empty() {
+            0
+        } else {
+            visualization.min(self.visualizations.len() - 1)
+        };
+        self.visualization = clamped;
+        self.on = on;
+
+        if !self.on {
+            self.last_queued_audio = None;
+            self.audio.stop();
+            self.output.clear();
+        } else if !prev_on || prev_viz != self.visualization {
+            self.last_queued_audio = None;
+            let viz = &self.visualizations[self.visualization];
+            self.audio.volume(viz.volume());
+            if let Some(file) = viz.audio() {
+                self.audio.play(file);
+            } else {
+                self.audio.stop();
+            }
+        }
+    }
+
+    fn run_identify(&mut self) {
+        let was_on = self.on;
+        if was_on {
+            self.apply_state(self.visualization, false);
+        }
+
+        let mut on_flash = true;
+        for _ in 0..=10 {
+            if on_flash {
+                self.output.fill(255, 255, 255);
+            } else {
+                self.output.clear();
+            }
+            on_flash = !on_flash;
+            thread::sleep(Duration::from_millis(100));
+        }
+
+        self.output.clear();
+        if was_on {
+            self.apply_state(self.visualization, true);
+        }
+        self.identifying.store(false, Ordering::SeqCst);
+    }
+
+    fn render_frame(&mut self, dt_ms: f64) {
+        let ctx = FrameContext {
+            dt_ms,
+            unix_ms: unix_time_ms(),
+            tz_offset_secs: local_utc_offset_secs(),
+            latitude: self.latitude,
+            longitude: self.longitude,
+        };
+        let viz = &mut self.visualizations[self.visualization];
+        let queued = viz.run(&mut self.backbuffer, &ctx);
+        if let Some(file) = queued {
+            if self.last_queued_audio != Some(file) {
+                self.last_queued_audio = Some(file);
+                self.audio.queue(file);
+            }
+        }
+        self.output.present(self.backbuffer.rgb_buffer());
+    }
+}
+
+/// Spawns the dedicated LED matrix render thread.
+/// Blocks until hardware initialization finishes so callers can safely drop root privileges afterward.
+pub fn spawn_matrix_thread(
+    headless: bool,
+    production: bool,
+    latitude: f64,
+    longitude: f64,
+    fps: u32,
+    audio: AudioPlayer,
+    identifying: Arc<AtomicBool>,
+) -> Result<(MatrixHandle, thread::JoinHandle<()>), String> {
+    let (cmd_tx, cmd_rx) = mpsc::channel::<MatrixCmd>();
+    let (init_tx, init_rx) = mpsc::sync_channel::<Result<(), String>>(1);
+
+    let join = thread::Builder::new()
+        .name("lumiere-matrix".into())
+        .spawn(move || {
+            let output = match create_output(headless, production) {
+                Ok(mut out) => {
+                    out.clear();
+                    let _ = init_tx.send(Ok(()));
+                    out
+                }
+                Err(err) => {
+                    let _ = init_tx.send(Err(err));
+                    return;
+                }
+            };
+
+            let w = output.width();
+            let h = output.height();
+            let seed = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(0x1234_5678);
+
+            let mut worker = RenderWorker {
+                output,
+                backbuffer: Backbuffer::new(w, h),
+                visualizations: create_visualizations(w, h, seed),
+                audio,
+                identifying,
+                visualization: 0,
+                on: false,
+                last_queued_audio: None,
+                latitude,
+                longitude,
+                frame_duration: Duration::from_secs_f64(1.0 / (fps.max(1) as f64)),
+            };
+
+            let mut last_frame = Instant::now();
+            let mut next_frame = Instant::now();
+
+            loop {
+                if !worker.on {
+                    match cmd_rx.recv() {
+                        Ok(MatrixCmd::SetState { visualization, on }) => {
+                            worker.apply_state(visualization, on);
+                            last_frame = Instant::now();
+                            next_frame = last_frame;
+                        }
+                        Ok(MatrixCmd::Identify) => {
+                            worker.run_identify();
+                            last_frame = Instant::now();
+                            next_frame = last_frame;
+                        }
+                        Ok(MatrixCmd::Shutdown) | Err(_) => break,
+                    }
+                    continue;
+                }
+
+                // Drain queued commands before rendering.
+                let mut should_exit = false;
+                loop {
+                    match cmd_rx.try_recv() {
+                        Ok(MatrixCmd::SetState { visualization, on }) => {
+                            worker.apply_state(visualization, on);
+                        }
+                        Ok(MatrixCmd::Identify) => {
+                            worker.run_identify();
+                            last_frame = Instant::now();
+                            next_frame = last_frame;
+                        }
+                        Ok(MatrixCmd::Shutdown) | Err(mpsc::TryRecvError::Disconnected) => {
+                            should_exit = true;
+                            break;
+                        }
+                        Err(mpsc::TryRecvError::Empty) => break,
+                    }
+                }
+                if should_exit {
+                    break;
+                }
+                if !worker.on {
+                    continue;
+                }
+
+                let now = Instant::now();
+                let dt_ms = now.duration_since(last_frame).as_secs_f64() * 1000.0;
+                last_frame = now;
+                worker.render_frame(dt_ms.min(1000.0));
+
+                next_frame += worker.frame_duration;
+                let after = Instant::now();
+                if next_frame > after {
+                    let wait = next_frame - after;
+                    match cmd_rx.recv_timeout(wait) {
+                        Ok(MatrixCmd::SetState { visualization, on }) => {
+                            worker.apply_state(visualization, on);
+                        }
+                        Ok(MatrixCmd::Identify) => {
+                            worker.run_identify();
+                            last_frame = Instant::now();
+                            next_frame = last_frame;
+                        }
+                        Ok(MatrixCmd::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
+                        Err(RecvTimeoutError::Timeout) => {}
+                    }
+                } else {
+                    next_frame = after;
+                }
+            }
+
+            worker.audio.stop();
+            worker.output.clear();
+        })
+        .map_err(|e| format!("failed to spawn matrix thread: {}", e))?;
+
+    match init_rx.recv() {
+        Ok(Ok(())) => Ok((MatrixHandle { tx: cmd_tx }, join)),
+        Ok(Err(err)) => {
+            let _ = join.join();
+            Err(err)
+        }
+        Err(_) => {
+            let _ = join.join();
+            Err("matrix thread exited unexpectedly during initialization".into())
+        }
+    }
+}

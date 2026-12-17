@@ -1,0 +1,18 @@
+[package]
+name = "lumiere"
+version = "1.0.0"
+edition = "2021"
+
+[dependencies]
+axum = "0.8"
+axum-server = { version = "0.9", features = ["tls-rustls-ring"] }
+hap = { package = "edgelink-hap", version = "0.1.1" }
+libc = "0.2"
+lumiere-core = { path = "../lumiere-core" }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["fs", "rt-multi-thread", "macros", "sync", "time", "signal"] }
+
+[target.'cfg(all(target_os = "linux", any(target_arch = "arm", target_arch = "aarch64")))'.dependencies]
+rpi-led-matrix = { version = "0.4.0", default-features = false }

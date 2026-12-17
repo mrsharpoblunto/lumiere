@@ -2,10 +2,7 @@
 
 set -e
 
-export PATH="$HOME/.cargo/bin:$HOME/.local/share/fnm:$PATH"
-if command -v fnm >/dev/null 2>&1; then
-    eval "$(fnm env)"
-fi
+export PATH="$HOME/.cargo/bin:$PATH"
 
 echo "Checking for remote changes..."
 
@@ -37,14 +34,8 @@ if [ "$STASHED" = true ]; then
     git stash pop
 fi
 
-echo "Installing dependencies..."
-npm install
-
-echo "Building native Rust renderer..."
-npm run build:renderer
-
-echo "Building client..."
-npm run build:client
+echo "Building Lumiere Rust binary..."
+cargo build --release -p lumiere
 
 echo "Restarting service..."
 sudo systemctl restart lumiere

@@ -7,36 +7,16 @@ fi
 PI_USER="${SUDO_USER:-pi}"
 PI_HOME=$(eval echo "~$PI_USER")
 
-# install dependencies
-apt-get install -y build-essential openssl libavahi-compat-libdnssd-dev curl unzip mpg123
+# install dependencies (no Node.js required on the Pi)
+apt-get install -y build-essential openssl curl mpg123
 
-# install Rust toolchain (for native Pi renderer + WASM client build)
+# install Rust toolchain
 if [ ! -x "$PI_HOME/.cargo/bin/cargo" ]; then
   su - "$PI_USER" -c 'curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal'
 fi
-export PATH="$PI_HOME/.cargo/bin:$PATH"
-su - "$PI_USER" -c "$PI_HOME/.cargo/bin/rustup target add wasm32-unknown-unknown"
-if ! command -v wasm-pack >/dev/null 2>&1; then
-  su - "$PI_USER" -c 'curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh'
-fi
 
-# install fnm
-curl -fsSL https://fnm.vercel.app/install | bash
-FNM_PATH="$PI_HOME/.local/share/fnm"
-if [ -d "$FNM_PATH" ]; then
-  export PATH="$FNM_PATH:$PATH"
-  eval "`fnm env`"
-fi
-
-# install node & set caps
-fnm i v24.0.2
-setcap 'cap_sys_nice=eip' $(which node)
-setcap 'cap_net_bind_service=+ep' $(which node)
-
-# build the native Rust renderer, web client (WASM), and node deps
-npm install
-npm run build:renderer
-npm run build:client
+# build the single native Rust binary (web server + HomeKit + audio + LED matrix renderer)
+su - "$PI_USER" -c "export PATH=\"$PI_HOME/.cargo/bin:\$PATH\" && cd \"$(pwd)\" && cargo build --release -p lumiere"
 
 # generate self signed ssl certs
 ip address show | grep -Po '(?<=inet )\d*.\d*.\d*.\d*.(?=/)' | while read -r line
