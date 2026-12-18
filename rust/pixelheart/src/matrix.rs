@@ -1,4 +1,5 @@
 use crate::audio::AudioPlayer;
+use crate::qr::{render_connecting_screen, render_qr_screen, QrBadge};
 use pixelheart_core::backbuffer::Backbuffer;
 use pixelheart_core::viz::{create_visualizations, FrameContext, Visualization};
 use pixelheart_core::{MATRIX_HEIGHT, MATRIX_WIDTH};
@@ -8,8 +9,17 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MatrixDisplayMode {
+    Normal,
+    SetupQr(String),
+    Connecting,
+    ConnectedQr(String),
+}
+
 pub enum MatrixCmd {
     SetState { visualization: usize, on: bool },
+    SetDisplayMode(MatrixDisplayMode),
     Identify,
     Shutdown,
 }
@@ -22,6 +32,10 @@ pub struct MatrixHandle {
 impl MatrixHandle {
     pub fn set_state(&self, visualization: usize, on: bool) {
         let _ = self.tx.send(MatrixCmd::SetState { visualization, on });
+    }
+
+    pub fn set_display_mode(&self, mode: MatrixDisplayMode) {
+        let _ = self.tx.send(MatrixCmd::SetDisplayMode(mode));
     }
 
     pub fn identify(&self) {
@@ -202,6 +216,8 @@ struct RenderWorker {
     identifying: Arc<AtomicBool>,
     visualization: usize,
     on: bool,
+    display_mode: MatrixDisplayMode,
+    overlay_tick: u64,
     last_queued_audio: Option<&'static str>,
     latitude: f64,
     longitude: f64,
@@ -209,22 +225,17 @@ struct RenderWorker {
 }
 
 impl RenderWorker {
-    fn apply_state(&mut self, visualization: usize, on: bool) {
-        let prev_on = self.on;
-        let prev_viz = self.visualization;
-        let clamped = if self.visualizations.is_empty() {
-            0
-        } else {
-            visualization.min(self.visualizations.len() - 1)
-        };
-        self.visualization = clamped;
-        self.on = on;
+    fn is_active(&self) -> bool {
+        self.display_mode != MatrixDisplayMode::Normal || self.on
+    }
 
-        if !self.on {
+    fn sync_audio_for_normal(&mut self, force_restart: bool) {
+        if self.display_mode != MatrixDisplayMode::Normal || !self.on {
             self.last_queued_audio = None;
             self.audio.stop();
-            self.output.clear();
-        } else if !prev_on || prev_viz != self.visualization {
+            return;
+        }
+        if force_restart {
             self.last_queued_audio = None;
             let viz = &self.visualizations[self.visualization];
             self.audio.volume(viz.volume());
@@ -236,9 +247,47 @@ impl RenderWorker {
         }
     }
 
+    fn apply_state(&mut self, visualization: usize, on: bool) {
+        let prev_on = self.on;
+        let prev_viz = self.visualization;
+        let clamped = if self.visualizations.is_empty() {
+            0
+        } else {
+            visualization.min(self.visualizations.len() - 1)
+        };
+        self.visualization = clamped;
+        self.on = on;
+
+        if self.display_mode == MatrixDisplayMode::Normal {
+            if !self.on {
+                self.sync_audio_for_normal(false);
+                self.output.clear();
+            } else if !prev_on || prev_viz != self.visualization {
+                self.sync_audio_for_normal(true);
+            }
+        }
+    }
+
+    fn apply_display_mode(&mut self, mode: MatrixDisplayMode) {
+        let prev = self.display_mode.clone();
+        self.display_mode = mode;
+        self.overlay_tick = 0;
+
+        if self.display_mode != MatrixDisplayMode::Normal {
+            self.last_queued_audio = None;
+            self.audio.stop();
+        } else if prev != MatrixDisplayMode::Normal {
+            if self.on {
+                self.sync_audio_for_normal(true);
+            } else {
+                self.output.clear();
+            }
+        }
+    }
+
     fn run_identify(&mut self) {
         let was_on = self.on;
-        if was_on {
+        if was_on && self.display_mode == MatrixDisplayMode::Normal {
             self.apply_state(self.visualization, false);
         }
 
@@ -254,29 +303,62 @@ impl RenderWorker {
         }
 
         self.output.clear();
-        if was_on {
+        if was_on && self.display_mode == MatrixDisplayMode::Normal {
             self.apply_state(self.visualization, true);
         }
         self.identifying.store(false, Ordering::SeqCst);
     }
 
     fn render_frame(&mut self, dt_ms: f64) {
-        let ctx = FrameContext {
-            dt_ms,
-            unix_ms: unix_time_ms(),
-            tz_offset_secs: local_utc_offset_secs(),
-            latitude: self.latitude,
-            longitude: self.longitude,
-        };
-        let viz = &mut self.visualizations[self.visualization];
-        let queued = viz.run(&mut self.backbuffer, &ctx);
-        if let Some(file) = queued {
-            if self.last_queued_audio != Some(file) {
-                self.last_queued_audio = Some(file);
-                self.audio.queue(file);
+        match &self.display_mode {
+            MatrixDisplayMode::SetupQr(url) => {
+                if let Err(err) = render_qr_screen(
+                    &mut self.backbuffer,
+                    url,
+                    QrBadge::SetupWifi,
+                    self.overlay_tick,
+                ) {
+                    eprintln!("Setup QR render error: {}", err);
+                }
+                self.overlay_tick = self.overlay_tick.wrapping_add(1);
+                self.output.present(self.backbuffer.rgb_buffer());
+            }
+            MatrixDisplayMode::Connecting => {
+                render_connecting_screen(&mut self.backbuffer, self.overlay_tick);
+                self.overlay_tick = self.overlay_tick.wrapping_add(1);
+                self.output.present(self.backbuffer.rgb_buffer());
+            }
+            MatrixDisplayMode::ConnectedQr(url) => {
+                if let Err(err) = render_qr_screen(
+                    &mut self.backbuffer,
+                    url,
+                    QrBadge::ConnectedHeart,
+                    self.overlay_tick,
+                ) {
+                    eprintln!("Connected QR render error: {}", err);
+                }
+                self.overlay_tick = self.overlay_tick.wrapping_add(1);
+                self.output.present(self.backbuffer.rgb_buffer());
+            }
+            MatrixDisplayMode::Normal => {
+                let ctx = FrameContext {
+                    dt_ms,
+                    unix_ms: unix_time_ms(),
+                    tz_offset_secs: local_utc_offset_secs(),
+                    latitude: self.latitude,
+                    longitude: self.longitude,
+                };
+                let viz = &mut self.visualizations[self.visualization];
+                let queued = viz.run(&mut self.backbuffer, &ctx);
+                if let Some(file) = queued {
+                    if self.last_queued_audio != Some(file) {
+                        self.last_queued_audio = Some(file);
+                        self.audio.queue(file);
+                    }
+                }
+                self.output.present(self.backbuffer.rgb_buffer());
             }
         }
-        self.output.present(self.backbuffer.rgb_buffer());
     }
 }
 
@@ -324,6 +406,8 @@ pub fn spawn_matrix_thread(
                 identifying,
                 visualization: 0,
                 on: false,
+                display_mode: MatrixDisplayMode::Normal,
+                overlay_tick: 0,
                 last_queued_audio: None,
                 latitude,
                 longitude,
@@ -334,10 +418,15 @@ pub fn spawn_matrix_thread(
             let mut next_frame = Instant::now();
 
             loop {
-                if !worker.on {
+                if !worker.is_active() {
                     match cmd_rx.recv() {
                         Ok(MatrixCmd::SetState { visualization, on }) => {
                             worker.apply_state(visualization, on);
+                            last_frame = Instant::now();
+                            next_frame = last_frame;
+                        }
+                        Ok(MatrixCmd::SetDisplayMode(mode)) => {
+                            worker.apply_display_mode(mode);
                             last_frame = Instant::now();
                             next_frame = last_frame;
                         }
@@ -351,12 +440,14 @@ pub fn spawn_matrix_thread(
                     continue;
                 }
 
-                // Drain queued commands before rendering.
                 let mut should_exit = false;
                 loop {
                     match cmd_rx.try_recv() {
                         Ok(MatrixCmd::SetState { visualization, on }) => {
                             worker.apply_state(visualization, on);
+                        }
+                        Ok(MatrixCmd::SetDisplayMode(mode)) => {
+                            worker.apply_display_mode(mode);
                         }
                         Ok(MatrixCmd::Identify) => {
                             worker.run_identify();
@@ -373,7 +464,7 @@ pub fn spawn_matrix_thread(
                 if should_exit {
                     break;
                 }
-                if !worker.on {
+                if !worker.is_active() {
                     continue;
                 }
 
@@ -389,6 +480,9 @@ pub fn spawn_matrix_thread(
                     match cmd_rx.recv_timeout(wait) {
                         Ok(MatrixCmd::SetState { visualization, on }) => {
                             worker.apply_state(visualization, on);
+                        }
+                        Ok(MatrixCmd::SetDisplayMode(mode)) => {
+                            worker.apply_display_mode(mode);
                         }
                         Ok(MatrixCmd::Identify) => {
                             worker.run_identify();

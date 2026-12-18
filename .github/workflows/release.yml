@@ -1,0 +1,158 @@
+name: Build and publish Pi release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-client:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: 'npm'
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install wasm-pack
+        run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
+
+      - name: Build Pi web client (WASM)
+        run: |
+          npm ci
+          npm run build:client
+
+      - name: Upload client bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-client
+          path: dist/client
+
+  build-arm64:
+    needs: build-client
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Download client bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-client
+          path: dist/client
+
+      - name: Build aarch64 PixelHeart binary
+        env:
+          PIXELHEART_RELEASE_PUBKEY: ${{ vars.PIXELHEART_RELEASE_PUBKEY }}
+        run: cargo build --release -p pixelheart
+
+      - name: Package release tarball
+        id: pkg
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [ -z "$VERSION" ] || [ "$VERSION" = "main" ]; then
+            VERSION=$(grep -m1 '^version' rust/pixelheart/Cargo.toml | cut -d'"' -f2)
+          fi
+          TARBALL="pixelheart-${VERSION}-aarch64-linux.tar.gz"
+          STAGE=$(mktemp -d)
+          cp target/release/pixelheart "$STAGE/pixelheart"
+          cp -r dist/client "$STAGE/client"
+          cp -r audio "$STAGE/audio"
+          tar -C "$STAGE" -czf "$TARBALL" pixelheart client audio
+          SHA256=$(sha256sum "$TARBALL" | awk '{print $1}')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tarball=$TARBALL" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+
+      - name: Sign release tarball (if PIXELHEART_SIGNING_KEY secret is set)
+        id: sign
+        env:
+          PIXELHEART_SIGNING_KEY: ${{ secrets.PIXELHEART_SIGNING_KEY }}
+        run: |
+          if [ -n "$PIXELHEART_SIGNING_KEY" ]; then
+            SIG_JSON=$(./target/release/pixelheart sign "${{ steps.pkg.outputs.tarball }}")
+            SIG=$(echo "$SIG_JSON" | jq -r '.ed25519_sig')
+            echo "sig=$SIG" >> "$GITHUB_OUTPUT"
+          else
+            echo "sig=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload to Cloudflare R2 (optional, if PIXELHEART_R2_BUCKET var is set)
+        id: r2
+        if: vars.PIXELHEART_R2_BUCKET != ''
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npx wrangler r2 object put \
+            "${{ vars.PIXELHEART_R2_BUCKET }}/${{ steps.pkg.outputs.tarball }}" \
+            --file="${{ steps.pkg.outputs.tarball }}" \
+            --content-type="application/gzip"
+          echo "url=${{ vars.PIXELHEART_R2_PUBLIC_URL }}/${{ steps.pkg.outputs.tarball }}" >> "$GITHUB_OUTPUT"
+
+      - name: Generate latest.json manifest
+        run: |
+          ARTIFACT_URL="${{ steps.r2.outputs.url }}"
+          if [ -z "$ARTIFACT_URL" ]; then
+            ARTIFACT_URL="https://github.com/${{ github.repository }}/releases/download/${GITHUB_REF_NAME}/${{ steps.pkg.outputs.tarball }}"
+          fi
+          SIG="${{ steps.sign.outputs.sig }}"
+          jq -n \
+            --arg version "${{ steps.pkg.outputs.version }}" \
+            --arg url "$ARTIFACT_URL" \
+            --arg sha256 "${{ steps.pkg.outputs.sha256 }}" \
+            --arg sig "$SIG" \
+            '{
+              version: $version,
+              artifacts: {
+                "aarch64-unknown-linux-gnu": (
+                  { url: $url, sha256: $sha256 } +
+                  (if $sig != "" then { ed25519_sig: $sig } else {} end)
+                )
+              }
+            }' > latest.json
+          cat latest.json
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "${{ steps.pkg.outputs.tarball }}" \
+            latest.json \
+            --title "PixelHeart $GITHUB_REF_NAME" \
+            --generate-notes
+
+      - name: Upload latest.json to Cloudflare R2 (if configured)
+        if: vars.PIXELHEART_R2_BUCKET != ''
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npx wrangler r2 object put \
+            "${{ vars.PIXELHEART_R2_BUCKET }}/latest.json" \
+            --file=latest.json \
+            --content-type="application/json"

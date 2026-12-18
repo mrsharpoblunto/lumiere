@@ -1,0 +1,20 @@
+// Installed to /etc/polkit-1/rules.d/50-pixelheart.rules
+// Grants the non-root `pi` user permission to manage Wi-Fi via NetworkManager
+// and restart pixelheart.service after an atomic update without sudo.
+polkit.addRule(function(action, subject) {
+  if (subject.user !== "pi") {
+    return polkit.Result.NOT_HANDLED;
+  }
+
+  if (action.id.indexOf("org.freedesktop.NetworkManager.") === 0) {
+    return polkit.Result.YES;
+  }
+
+  if (
+    action.id === "org.freedesktop.systemd1.manage-units" &&
+    action.lookup("unit") === "pixelheart.service" &&
+    (action.lookup("verb") === "restart" || action.lookup("verb") === "reload")
+  ) {
+    return polkit.Result.YES;
+  }
+});

@@ -4,7 +4,11 @@ mod controller;
 mod homekit;
 mod matrix;
 mod privileges;
+mod provisioning;
+mod qr;
+mod updater;
 mod web;
+mod wifi;
 
 use audio::AudioPlayer;
 use axum_server::tls_rustls::RustlsConfig;
@@ -12,17 +16,70 @@ use axum_server::Handle;
 use config::AppConfig;
 use controller::VizController;
 use matrix::spawn_matrix_thread;
+use provisioning::ProvisioningManager;
 use std::net::{SocketAddr, TcpListener};
-use std::sync::atomic::AtomicBool;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use web::{build_router, AppState};
+use wifi::{MockWifiBackend, NetworkManagerBackend, WifiBackend};
 
-#[tokio::main]
-async fn main() {
+fn main() {
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
 
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(cmd) = args.get(1).map(|s| s.as_str()) {
+        match cmd {
+            "check-update" => {
+                let cfg = AppConfig::from_env();
+                let no_restart = args.iter().any(|a| a == "--no-restart");
+                if let Err(err) = updater::cmd_check_update(&cfg, !no_restart) {
+                    eprintln!("Update check failed: {}", err);
+                    std::process::exit(1);
+                }
+                return;
+            }
+            "verify-boot" => {
+                let cfg = AppConfig::from_env();
+                if let Err(err) = updater::cmd_verify_boot(&cfg) {
+                    eprintln!("Boot verification error: {}", err);
+                    std::process::exit(1);
+                }
+                return;
+            }
+            "keygen" => {
+                updater::cmd_keygen();
+                return;
+            }
+            "sign" => {
+                let Some(file) = args.get(2) else {
+                    eprintln!("Usage: pixelheart sign <tarball>");
+                    std::process::exit(2);
+                };
+                if let Err(err) = updater::cmd_sign(Path::new(file)) {
+                    eprintln!("Sign failed: {}", err);
+                    std::process::exit(1);
+                }
+                return;
+            }
+            "--version" | "-V" => {
+                println!("pixelheart {}", env!("CARGO_PKG_VERSION"));
+                return;
+            }
+            _ => {}
+        }
+    }
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("failed to build tokio runtime");
+    rt.block_on(run_server());
+}
+
+async fn run_server() {
     let cfg = AppConfig::from_env();
 
     // 1. Bind the web server socket BEFORE dropping privileges (required for ports 80/443).
@@ -85,7 +142,7 @@ async fn main() {
         std::process::exit(1);
     });
 
-    // 3. Drop root privileges (if configured) so audio (PipeWire), persist files, and HomeKit run as `pi`.
+    // 3. Drop root privileges (if configured) so PipeWire audio, persist files, and HomeKit run as `pi`.
     if let Some(ref user) = cfg.drop_user {
         if let Err(err) = privileges::drop_privileges(user) {
             eprintln!("Failed to drop privileges to '{}': {}", user, err);
@@ -94,25 +151,86 @@ async fn main() {
         eprintln!("Dropped privileges to user '{}'", user);
     }
 
-    // 4. Create VizController & apply persisted initial state.
+    // 4. Create VizController & ProvisioningManager.
     let controller = Arc::new(VizController::new(
         initial_state,
         identifying,
-        matrix_handle,
+        matrix_handle.clone(),
         audio,
         &cfg.persist_dir,
     ));
 
-    // 5. Start HomeKit accessory server.
+    let wifi_backend: Arc<dyn WifiBackend> = if cfg.mock_wifi {
+        Arc::new(MockWifiBackend::new(
+            "demo".into(),
+            cfg.mock_wifi_password.clone(),
+            cfg.mock_wifi_ip.clone(),
+        ))
+    } else {
+        Arc::new(NetworkManagerBackend::new(cfg.wifi_iface.clone()))
+    };
+
+    let provisioning = ProvisioningManager::new(
+        wifi_backend,
+        matrix_handle,
+        &cfg.persist_dir,
+        cfg.port,
+        cfg.provisioning_enabled,
+    );
+
+    // 5. Start HomeKit once on LAN (immediately if not provisioning, or when Wi-Fi connects).
+    let homekit_started = Arc::new(AtomicBool::new(false));
     if cfg.homekit_enabled {
-        if let Err(err) = homekit::start_homekit(&cfg, Arc::clone(&controller)).await {
-            eprintln!("HomeKit initialization failed (continuing without HomeKit): {}", err);
+        let hk_cfg = cfg.clone();
+        let hk_ctrl = Arc::clone(&controller);
+        let hk_flag = Arc::clone(&homekit_started);
+        let rt_handle = tokio::runtime::Handle::current();
+
+        let launch_homekit = move || {
+            if hk_flag.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            let c = hk_cfg.clone();
+            let ctrl = Arc::clone(&hk_ctrl);
+            rt_handle.spawn(async move {
+                if let Err(err) = homekit::start_homekit(&c, ctrl).await {
+                    eprintln!(
+                        "HomeKit initialization failed (continuing without HomeKit): {}",
+                        err
+                    );
+                }
+            });
+        };
+
+        if !cfg.provisioning_enabled {
+            launch_homekit();
+        } else {
+            provisioning.set_on_connected_hook(Box::new(launch_homekit));
         }
+    }
+
+    // Kick off Wi-Fi boot / AP provisioning state machine in background.
+    {
+        let prov = Arc::clone(&provisioning);
+        let enabled = cfg.provisioning_enabled;
+        tokio::spawn(async move {
+            prov.start_boot_flow(enabled).await;
+        });
+    }
+
+    // Commit any pending auto-update once the server has stayed healthy for 30 seconds.
+    {
+        let commit_cfg = cfg.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            updater::commit_healthy_boot(&commit_cfg);
+        });
     }
 
     // 6. Start HTTP/HTTPS web server with graceful shutdown on SIGINT / SIGTERM.
     let app = build_router(AppState {
         controller: Arc::clone(&controller),
+        provisioning: Arc::clone(&provisioning),
         client_dir: cfg.client_dir.clone(),
         production: cfg.production,
     });

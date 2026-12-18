@@ -11,6 +11,270 @@ type RemoteState = {
   volume: number;
 };
 
+type DeviceStatus =
+  | {
+      mode: "booting";
+      uid: string;
+      version: string;
+    }
+  | {
+      mode: "setup_ap";
+      ap_ssid: string;
+      ip: string;
+      last_error: string | null;
+      uid: string;
+      version: string;
+    }
+  | {
+      mode: "connecting";
+      ssid: string;
+      uid: string;
+      version: string;
+    }
+  | {
+      mode: "connected_qr";
+      ssid: string;
+      ip: string;
+      uid: string;
+      version: string;
+    }
+  | {
+      mode: "running";
+      ssid: string | null;
+      ip: string | null;
+      uid: string;
+      version: string;
+    };
+
+type WifiNetwork = {
+  ssid: string;
+  signal: number;
+  security: string;
+};
+
+type WifiScanResponse = {
+  scanning: boolean;
+  networks: WifiNetwork[];
+  last_error: string | null;
+};
+
+function useDeviceStatus(): DeviceStatus | null {
+  const [status, setStatus] = React.useState<DeviceStatus | null>(null);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      fetch("/api/1/status")
+        .then((r) => r.json())
+        .then((data: DeviceStatus) => {
+          if (!cancelled) {
+            setStatus(data);
+            if (data.mode === "booting") {
+              setTimeout(load, 500);
+            }
+          }
+        })
+        .catch(() => {
+          // Fallback to normal running mode if status endpoint unavailable
+          if (!cancelled) {
+            setStatus((prev) =>
+              prev ?? {
+                mode: "running",
+                ssid: null,
+                ip: null,
+                uid: "",
+                version: "",
+              }
+            );
+          }
+        });
+    };
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return status;
+}
+
+function SignalBars({ signal }: { signal: number }) {
+  const bars = signal >= 75 ? 4 : signal >= 50 ? 3 : signal >= 25 ? 2 : 1;
+  return (
+    <span className="signal-bars" aria-label={`Signal ${signal}%`}>
+      {[1, 2, 3, 4].map((level) => (
+        <span
+          key={level}
+          className={`signal-bar ${level <= bars ? "active" : ""}`}
+          style={{ height: `${level * 4}px` }}
+        />
+      ))}
+    </span>
+  );
+}
+
+function WifiSetupView({ initialStatus }: { initialStatus: DeviceStatus }) {
+  const [networks, setNetworks] = React.useState<WifiNetwork[]>([]);
+  const [scanning, setScanning] = React.useState(false);
+  const [lastError, setLastError] = React.useState<string | null>(
+    initialStatus.mode === "setup_ap" ? initialStatus.last_error : null
+  );
+  const [selectedSsid, setSelectedSsid] = React.useState<string>("");
+  const [customSsid, setCustomSsid] = React.useState<string>("");
+  const [password, setPassword] = React.useState<string>("");
+  const [connectingSsid, setConnectingSsid] = React.useState<string | null>(
+    initialStatus.mode === "connecting" ? initialStatus.ssid : null
+  );
+
+  const fetchNetworks = React.useCallback(() => {
+    fetch("/api/1/wifi/networks")
+      .then((r) => r.json())
+      .then((data: WifiScanResponse) => {
+        setNetworks(data.networks);
+        setScanning(data.scanning);
+        if (data.last_error) {
+          setLastError(data.last_error);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  React.useEffect(() => {
+    if (connectingSsid) return;
+    fetchNetworks();
+    const timer = setInterval(fetchNetworks, 4000);
+    return () => clearInterval(timer);
+  }, [connectingSsid, fetchNetworks]);
+
+  const handleRescan = () => {
+    setScanning(true);
+    fetch("/api/1/wifi/rescan", { method: "POST" })
+      .then(() => setTimeout(fetchNetworks, 1500))
+      .catch(() => {});
+  };
+
+  const targetSsid = selectedSsid === "__custom__" ? customSsid.trim() : selectedSsid;
+  const selectedNet = networks.find((n) => n.ssid === selectedSsid);
+  const needsPassword =
+    selectedSsid === "__custom__" || (selectedNet && selectedNet.security !== "");
+
+  const handleConnect = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!targetSsid) return;
+    setLastError(null);
+    setConnectingSsid(targetSsid);
+    fetch("/api/1/wifi/connect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ssid: targetSsid, password }),
+    }).catch(() => {});
+  };
+
+  if (connectingSsid) {
+    return (
+      <div className="setup-container">
+        <div className="setup-card">
+          <h1 className="setup-title">PIXELHEART</h1>
+          <p className="setup-subtitle">
+            Connecting to <strong>{connectingSsid}</strong>...
+          </p>
+          <p className="setup-hint">
+            Watch the PixelHeart display:
+            <br />• If it connects, scan the new QR code to open the controls.
+            <br />• If the password was wrong, the setup Wi-Fi and QR code will
+            reappear so you can try again.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="setup-container">
+      <div className="setup-card">
+        <h1 className="setup-title">PIXELHEART SETUP</h1>
+        <p className="setup-subtitle">Choose your Wi-Fi network</p>
+
+        {lastError && <div className="setup-error">{lastError}</div>}
+
+        <div className="wifi-header">
+          <span>
+            {scanning ? "Scanning nearby Wi-Fi..." : `${networks.length} networks found`}
+          </span>
+          <button
+            type="button"
+            className="setup-btn-secondary"
+            onClick={handleRescan}
+            disabled={scanning}
+          >
+            Refresh
+          </button>
+        </div>
+
+        <div className="wifi-list">
+          {networks.map((net) => (
+            <button
+              key={net.ssid}
+              type="button"
+              className={`wifi-item ${selectedSsid === net.ssid ? "selected" : ""}`}
+              onClick={() => {
+                setSelectedSsid(net.ssid);
+                setPassword("");
+              }}
+            >
+              <span className="wifi-ssid">{net.ssid}</span>
+              <span className="wifi-meta">
+                {net.security ? <span className="wifi-lock">🔒</span> : null}
+                <SignalBars signal={net.signal} />
+              </span>
+            </button>
+          ))}
+          <button
+            type="button"
+            className={`wifi-item ${selectedSsid === "__custom__" ? "selected" : ""}`}
+            onClick={() => setSelectedSsid("__custom__")}
+          >
+            <span className="wifi-ssid">Other network...</span>
+          </button>
+        </div>
+
+        {selectedSsid && (
+          <form className="setup-form" onSubmit={handleConnect}>
+            {selectedSsid === "__custom__" && (
+              <input
+                type="text"
+                className="setup-input"
+                placeholder="Network name (SSID)"
+                value={customSsid}
+                onChange={(e) => setCustomSsid(e.target.value)}
+                autoComplete="off"
+                required
+              />
+            )}
+            {needsPassword && (
+              <input
+                type="password"
+                className="setup-input"
+                placeholder="Wi-Fi password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
+              />
+            )}
+            <button
+              type="submit"
+              className="setup-btn-primary"
+              disabled={!targetSsid}
+            >
+              Connect
+            </button>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function useRemoteState(): [
   RemoteState,
   (newState: Partial<RemoteState>) => void
@@ -184,7 +448,6 @@ function VolumeControl({
     const rect = volumeRef.current.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const newVolume = 1 - Math.max(0, Math.min(1, x / rect.width));
-    // optimistic update as actual state changes are throttled
     volumeSliderRef.current.style.left = `${(1 - newVolume) * 100}%`;
     volumeFillRef.current.style.width = `${newVolume * 100}%`;
     onChange(newVolume);
@@ -292,6 +555,10 @@ function VisualizationList() {
 }
 
 function App() {
+  const status = useDeviceStatus();
+  const inSetup =
+    status?.mode === "setup_ap" || status?.mode === "connecting";
+
   return (
     <>
       <style>{`
@@ -316,6 +583,157 @@ function App() {
           margin: 0 auto;
           scroll-snap-type: y proximity;
           overflow-y: scroll;
+        }
+
+        .setup-container {
+          min-height: 100vh;
+          display: flex;
+          align-items: flex-start;
+          justify-content: center;
+          padding: 24px 16px;
+        }
+
+        .setup-card {
+          width: 100%;
+          max-width: 440px;
+          border: 4px solid #f5f5f5;
+          background: #1a1a1a;
+          padding: 20px;
+          display: flex;
+          flex-direction: column;
+          gap: 14px;
+        }
+
+        .setup-title {
+          font-size: 28px;
+          letter-spacing: 1px;
+        }
+
+        .setup-subtitle {
+          font-size: 16px;
+          color: #bdbdbd;
+        }
+
+        .setup-hint {
+          font-size: 15px;
+          line-height: 1.5;
+          color: #cccccc;
+        }
+
+        .setup-error {
+          border: 2px solid #ef5350;
+          background: rgba(239, 83, 80, 0.15);
+          color: #ff8a80;
+          padding: 10px 12px;
+          font-size: 14px;
+        }
+
+        .wifi-header {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          font-size: 14px;
+          color: #aaaaaa;
+        }
+
+        .wifi-list {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+          max-height: 280px;
+          overflow-y: auto;
+        }
+
+        .wifi-item {
+          appearance: none;
+          width: 100%;
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          padding: 12px;
+          background: #121212;
+          color: #f5f5f5;
+          border: 2px solid #444;
+          font-family: inherit;
+          font-size: 16px;
+          cursor: pointer;
+          text-align: left;
+        }
+
+        .wifi-item.selected {
+          border-color: #4CAF50;
+          background: #1b2e1c;
+        }
+
+        .wifi-meta {
+          display: flex;
+          align-items: flex-end;
+          gap: 8px;
+        }
+
+        .wifi-lock {
+          font-size: 13px;
+        }
+
+        .signal-bars {
+          display: inline-flex;
+          align-items: flex-end;
+          gap: 2px;
+          height: 16px;
+        }
+
+        .signal-bar {
+          width: 4px;
+          background: #444;
+        }
+
+        .signal-bar.active {
+          background: #4CAF50;
+        }
+
+        .setup-form {
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+          margin-top: 4px;
+        }
+
+        .setup-input {
+          width: 100%;
+          padding: 12px;
+          background: #121212;
+          color: #f5f5f5;
+          border: 2px solid #f5f5f5;
+          font-family: inherit;
+          font-size: 16px;
+        }
+
+        .setup-btn-primary {
+          appearance: none;
+          padding: 12px;
+          background: #4CAF50;
+          color: #121212;
+          border: 3px solid #f5f5f5;
+          font-family: inherit;
+          font-size: 18px;
+          font-weight: bold;
+          cursor: pointer;
+        }
+
+        .setup-btn-primary:disabled {
+          opacity: 0.5;
+          cursor: not-allowed;
+        }
+
+        .setup-btn-secondary {
+          appearance: none;
+          padding: 6px 10px;
+          background: #121212;
+          color: #f5f5f5;
+          border: 2px solid #888;
+          font-family: inherit;
+          font-size: 13px;
+          cursor: pointer;
         }
         
         .toggle-button {
@@ -460,7 +878,11 @@ function App() {
           border: 4px solid #ffffff;
         }
       `}</style>
-      <VisualizationList />
+      {status === null ? null : inSetup ? (
+        <WifiSetupView initialStatus={status} />
+      ) : (
+        <VisualizationList />
+      )}
     </>
   );
 }

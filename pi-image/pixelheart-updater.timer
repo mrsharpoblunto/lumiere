@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for PixelHeart updates periodically
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=30min
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
