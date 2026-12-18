@@ -1,7 +1,7 @@
 import initWasm, {
   WasmVisualization,
   visualization_count,
-} from "../wasm/lumiere_wasm.js";
+} from "../wasm/pixelheart_wasm.js";
 import type { IAudioPlayer } from "../audio-player-type.ts";
 import type { ILocationService } from "../location-service-type.ts";
 import type { DebugParam, IVisualization } from "./visualization-type.ts";

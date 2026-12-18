@@ -1,15 +1,15 @@
 {
-  "name": "Lumiere",
+  "name": "pixelheart",
   "version": "1.0.0",
   "description": "Control an LED matrix for an animated display",
   "type": "module",
   "scripts": {
     "test": "cargo test --workspace",
-    "build:wasm": "wasm-pack build rust/lumiere-wasm --target web --release --out-dir ../../src/shared/wasm",
-    "build:server": "cargo build --release -p lumiere",
+    "build:wasm": "wasm-pack build rust/pixelheart-wasm --target web --release --out-dir ../../src/shared/wasm",
+    "build:server": "cargo build --release -p pixelheart",
     "build:client": "npm run build:wasm && rimraf dist/client/ && tsc && vite build --mode client",
     "build:www": "npm run build:wasm && rimraf dist/www/ && tsc && vite build --mode www",
-    "server": "cargo run --release -p lumiere",
+    "server": "cargo run --release -p pixelheart",
     "dev:client": "npm run build:wasm && vite --port 3001 --mode client",
     "dev:www": "npm run build:wasm && vite --port 3001 --mode www",
     "typecheck": "tsc --noEmit"

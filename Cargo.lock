@@ -943,37 +943,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
-name = "lumiere"
-version = "1.0.0"
-dependencies = [
- "axum",
- "axum-server",
- "edgelink-hap",
- "libc",
- "lumiere-core",
- "rpi-led-matrix",
- "rustls",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "lumiere-core"
-version = "0.1.0"
-dependencies = [
- "png",
-]
-
-[[package]]
-name = "lumiere-wasm"
-version = "0.1.0"
-dependencies = [
- "lumiere-core",
- "wasm-bindgen",
-]
-
-[[package]]
 name = "macaddr"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1144,6 +1113,37 @@ name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
+
+[[package]]
+name = "pixelheart"
+version = "1.0.0"
+dependencies = [
+ "axum",
+ "axum-server",
+ "edgelink-hap",
+ "libc",
+ "pixelheart-core",
+ "rpi-led-matrix",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "pixelheart-core"
+version = "1.0.0"
+dependencies = [
+ "png",
+]
+
+[[package]]
+name = "pixelheart-wasm"
+version = "1.0.0"
+dependencies = [
+ "pixelheart-core",
+ "wasm-bindgen",
+]
 
 [[package]]
 name = "png"

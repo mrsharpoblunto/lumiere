@@ -1,6 +1,6 @@
 {
-  "name": "Lumiere",
-  "short_name": "Lumiere",
+  "name": "PixelHeart",
+  "short_name": "PixelHeart",
   "description": "Shows animated scenes on an LED matrix",
   "start_url": "/",
   "display": "standalone",

@@ -16,7 +16,7 @@ pub async fn start_homekit(
     let mut lightbulb = LightbulbAccessory::new(
         1,
         AccessoryInformation {
-            name: "Lumiere".into(),
+            name: "PixelHeart".into(),
             manufacturer: "Glenn Conner".into(),
             model: "Rev 1".into(),
             serial_number: "0001".into(),
@@ -86,7 +86,7 @@ pub async fn start_homekit(
             let cfg = HapConfig {
                 port: app_config.homekit_port,
                 pin,
-                name: "Lumiere".into(),
+                name: "PixelHeart".into(),
                 device_id,
                 category: AccessoryCategory::Lightbulb,
                 ..Default::default()
