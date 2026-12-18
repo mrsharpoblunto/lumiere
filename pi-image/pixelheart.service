@@ -1,0 +1,28 @@
+[Unit]
+Description=PixelHeart LED Matrix Appliance
+After=network-online.target NetworkManager.service sound.target
+Wants=NetworkManager.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/pixelheart/current
+ExecStartPre=/opt/pixelheart/current/pixelheart verify-boot
+ExecStart=/opt/pixelheart/current/pixelheart
+Restart=always
+RestartSec=2
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=pixelheart
+Environment=PIXELHEART_ENV=production
+Environment=PIXELHEART_DROP_USER=pi
+Environment=PIXELHEART_INSTALL_DIR=/opt/pixelheart
+Environment=PIXELHEART_PERSIST_DIR=/var/lib/pixelheart
+Environment=PIXELHEART_CLIENT_DIR=/opt/pixelheart/current/client
+Environment=PIXELHEART_AUDIO_DIR=/opt/pixelheart/current/audio
+Environment=PIXELHEART_PROVISIONING=1
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+Environment=PULSE_SERVER=unix:/run/user/1000/pulse/native
+
+[Install]
+WantedBy=multi-user.target

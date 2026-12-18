@@ -1,0 +1,16 @@
+[Unit]
+Description=PixelHeart Auto-Updater
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=pi
+WorkingDirectory=/opt/pixelheart/current
+ExecStart=/opt/pixelheart/current/pixelheart check-update
+Environment=PIXELHEART_INSTALL_DIR=/opt/pixelheart
+Environment=PIXELHEART_PERSIST_DIR=/var/lib/pixelheart
+Environment=PIXELHEART_UPDATE_MANIFEST_URL=https://pixelheart.io/releases/latest.json
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=pixelheart-updater
