@@ -121,12 +121,12 @@ async fn main() {
     let shutdown_handle = server_handle.clone();
     tokio::spawn(async move {
         wait_for_shutdown_signal().await;
-        eprintln!("Shutdown signal received, stopping Lumiere...");
+        eprintln!("Shutdown signal received, stopping PixelHeart...");
         shutdown_handle.graceful_shutdown(Some(Duration::from_secs(2)));
     });
 
     let scheme = if tls_config.is_some() { "HTTPS" } else { "HTTP" };
-    eprintln!("Lumiere {} server listening on {}", scheme, addr);
+    eprintln!("PixelHeart {} server listening on {}", scheme, addr);
 
     let serve_result = if let Some(tls) = tls_config {
         match axum_server::from_tcp_rustls(std_listener, tls) {

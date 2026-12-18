@@ -16,7 +16,7 @@ if [ ! -x "$PI_HOME/.cargo/bin/cargo" ]; then
 fi
 
 # build the single native Rust binary (web server + HomeKit + audio + LED matrix renderer)
-su - "$PI_USER" -c "export PATH=\"$PI_HOME/.cargo/bin:\$PATH\" && cd \"$(pwd)\" && cargo build --release -p lumiere"
+su - "$PI_USER" -c "export PATH=\"$PI_HOME/.cargo/bin:\$PATH\" && cd \"$(pwd)\" && cargo build --release -p pixelheart"
 
 # generate self signed ssl certs
 ip address show | grep -Po '(?<=inet )\d*.\d*.\d*.\d*.(?=/)' | while read -r line
@@ -31,12 +31,12 @@ done
 chmod +r ssl/server.key
 
 # set the app-server to auto start on boot
-cp scripts/systemd.conf /etc/systemd/system/lumiere.service
+cp scripts/systemd.conf /etc/systemd/system/pixelheart.service
 cwd=$(pwd)
-sed -i.bak 's|CWD|'"$cwd"'|g' /etc/systemd/system/lumiere.service
-rm /etc/systemd/system/lumiere.service.bak
-systemctl enable lumiere
+sed -i.bak 's|CWD|'"$cwd"'|g' /etc/systemd/system/pixelheart.service
+rm /etc/systemd/system/pixelheart.service.bak
+systemctl enable pixelheart
 
 # add cron job to check for updates every 15 minutes
-cron_job="*/15 * * * * cd $cwd && ./scripts/update.sh >> /var/log/lumiere-update.log 2>&1"
-(crontab -l 2>/dev/null | grep -v "lumiere"; echo "$cron_job") | crontab -
+cron_job="*/15 * * * * cd $cwd && ./scripts/update.sh >> /var/log/pixelheart-update.log 2>&1"
+(crontab -l 2>/dev/null | grep -v -E "lumiere|pixelheart"; echo "$cron_job") | crontab -

@@ -1,7 +1,7 @@
 use crate::audio::AudioPlayer;
-use lumiere_core::backbuffer::Backbuffer;
-use lumiere_core::viz::{create_visualizations, FrameContext, Visualization};
-use lumiere_core::{MATRIX_HEIGHT, MATRIX_WIDTH};
+use pixelheart_core::backbuffer::Backbuffer;
+use pixelheart_core::viz::{create_visualizations, FrameContext, Visualization};
+use pixelheart_core::{MATRIX_HEIGHT, MATRIX_WIDTH};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::Arc;
@@ -295,7 +295,7 @@ pub fn spawn_matrix_thread(
     let (init_tx, init_rx) = mpsc::sync_channel::<Result<(), String>>(1);
 
     let join = thread::Builder::new()
-        .name("lumiere-matrix".into())
+        .name("pixelheart-matrix".into())
         .spawn(move || {
             let output = match create_output(headless, production) {
                 Ok(mut out) => {

@@ -1,5 +1,5 @@
-use lumiere_core::backbuffer::Backbuffer;
-use lumiere_core::viz::{
+use pixelheart_core::backbuffer::Backbuffer;
+use pixelheart_core::viz::{
     create_visualizations, DebugParamKind, FrameContext, Visualization,
 };
 use wasm_bindgen::prelude::*;
