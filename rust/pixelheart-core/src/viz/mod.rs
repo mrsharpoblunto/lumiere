@@ -106,4 +106,37 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn snowy_cabin_aurora_animates_at_large_unix_timestamps() {
+        let mut cabin = snowy_cabin::SnowyCabin::new(MATRIX_WIDTH, MATRIX_HEIGHT, 99);
+        let mut bb = Backbuffer::new(MATRIX_WIDTH, MATRIX_HEIGHT);
+        let base_t = 1_797_577_200_000.0; // 23:00 PST (deep night, full aurora)
+        let mut ctx = FrameContext {
+            dt_ms: 0.0, // freeze particle dt so only wall-clock aurora changes
+            unix_ms: base_t,
+            tz_offset_secs: -8 * 3600,
+            latitude: 37.563,
+            longitude: -122.3255,
+        };
+
+        cabin.run(&mut bb, &ctx);
+        let frame_a = bb.rgb_buffer().to_vec();
+
+        // Advance 2 seconds of wall-clock time while holding dt_ms = 0
+        ctx.unix_ms = base_t + 2_000.0;
+        cabin.run(&mut bb, &ctx);
+        let frame_b = bb.rgb_buffer().to_vec();
+
+        let sky_bytes = MATRIX_WIDTH * 16 * 3;
+        let changed = frame_a[..sky_bytes]
+            .iter()
+            .zip(&frame_b[..sky_bytes])
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(
+            changed > 50,
+            "expected aurora sky pixels to animate across modern Unix timestamps, only {changed} channel bytes changed"
+        );
+    }
 }

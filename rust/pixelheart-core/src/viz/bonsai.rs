@@ -9,22 +9,22 @@ use crate::viz::{DebugParamInfo, DebugParamKind, FrameContext, Visualization};
 
 const MAX_STARS: usize = 96;
 const MAX_CLOUDS: usize = 4;
-const MIN_CLOUD_SPEED: f64 = 0.005;
-const MAX_CLOUD_SPEED: f64 = 0.01;
-const MIN_FOLIAGE_TTL: f64 = 128.0;
-const MAX_FOLIAGE_TTL: f64 = 256.0;
+const MIN_CLOUD_SPEED: f32 = 0.005;
+const MAX_CLOUD_SPEED: f32 = 0.01;
+const MIN_FOLIAGE_TTL: f32 = 128.0;
+const MAX_FOLIAGE_TTL: f32 = 256.0;
 const FOLIAGE_ADJUSTMENTS: usize = 16;
 
 const MAX_PARTICLES: usize = 8;
-const PARTICLE_FALL_SPEED: f64 = 0.05;
-const PARTICLE_MIN_X: f64 = 0.3;
+const PARTICLE_FALL_SPEED: f32 = 0.05;
+const PARTICLE_MIN_X: f32 = 0.3;
 
 const FLOW_GRID_RESOLUTION: usize = 8;
-const MAX_ATTRACTOR_DISTANCE: f64 = 8.0;
-const ATTRACTOR_STRENGTH: f64 = 1.0;
-const ATTRACTOR_MIN_VELOCITY: f64 = 0.02;
-const ATTRACTOR_MAX_VELOCITY: f64 = 0.04;
-const BASE_FRAME_TIME: f64 = 16.0;
+const MAX_ATTRACTOR_DISTANCE: f32 = 8.0;
+const ATTRACTOR_STRENGTH: f32 = 1.0;
+const ATTRACTOR_MIN_VELOCITY: f32 = 0.02;
+const ATTRACTOR_MAX_VELOCITY: f32 = 0.04;
+const BASE_FRAME_TIME: f32 = 16.0;
 
 #[derive(Clone, Copy)]
 struct Palette {
@@ -98,43 +98,43 @@ const NIGHT_PALETTE: Palette = Palette {
 };
 
 struct Attractor {
-    x: f64,
-    y: f64,
-    dx: f64,
-    strength: f64,
-    max_distance: f64,
+    x: f32,
+    y: f32,
+    dx: f32,
+    strength: f32,
+    max_distance: f32,
 }
 
 struct Cloud {
     idx: usize,
-    x: f64,
-    y: f64,
-    vx: f64,
+    x: f32,
+    y: f32,
+    vx: f32,
 }
 
 struct Flicker {
-    x: f64,
-    y: f64,
-    ttl: f64,
+    x: f32,
+    y: f32,
+    ttl: f32,
     color: Rgba,
 }
 
 struct Particle {
-    x: f64,
-    y: f64,
+    x: f32,
+    y: f32,
     color: Rgba,
 }
 
 struct Star {
-    x: f64,
-    y: f64,
+    x: f32,
+    y: f32,
     color: Rgba,
 }
 
 pub struct Bonsai {
     width: usize,
     height: usize,
-    cx: f64,
+    cx: f32,
     grid: FlowGrid,
     attractors: [Attractor; 2],
     clouds: Vec<Cloud>,
@@ -144,7 +144,7 @@ pub struct Bonsai {
     prev_local_day: Option<i64>,
     prev_lat: f64,
     prev_lon: f64,
-    phase: f64,
+    phase: f32,
     day: Option<SunInfo>,
     debug_time_of_day: f64,
     debug_moon_phase: f64,
@@ -155,9 +155,9 @@ impl Bonsai {
     pub fn new(width: usize, height: usize, seed: u64) -> Self {
         let mut rng = Rng::new(seed);
         let mk_att = |rng: &mut Rng| Attractor {
-            x: rng.next_f64() * FLOW_GRID_RESOLUTION as f64,
-            y: rng.next_f64() * FLOW_GRID_RESOLUTION as f64,
-            dx: rng.next_f64() * (ATTRACTOR_MAX_VELOCITY - ATTRACTOR_MIN_VELOCITY)
+            x: rng.next_f32() * FLOW_GRID_RESOLUTION as f32,
+            y: rng.next_f32() * FLOW_GRID_RESOLUTION as f32,
+            dx: rng.next_f32() * (ATTRACTOR_MAX_VELOCITY - ATTRACTOR_MIN_VELOCITY)
                 + ATTRACTOR_MIN_VELOCITY,
             strength: ATTRACTOR_STRENGTH,
             max_distance: MAX_ATTRACTOR_DISTANCE,
@@ -167,7 +167,7 @@ impl Bonsai {
         Self {
             width,
             height,
-            cx: (width / 2) as f64,
+            cx: (width / 2) as f32,
             grid: FlowGrid::new(width, height, FLOW_GRID_RESOLUTION, FLOW_GRID_RESOLUTION),
             attractors: [a0, a1],
             clouds: Vec::with_capacity(MAX_CLOUDS),
@@ -227,9 +227,9 @@ impl Visualization for Bonsai {
     }
 
     fn run(&mut self, bb: &mut Backbuffer, ctx: &FrameContext) -> Option<&'static str> {
-        let speed = ctx.dt_ms / BASE_FRAME_TIME;
-        let w = self.width as f64;
-        let h = self.height as f64;
+        let speed = ctx.dt_ms as f32 / BASE_FRAME_TIME;
+        let w = self.width as f32;
+        let h = self.height as f32;
 
         let mut t = ctx.unix_ms;
         if self.debug_time_of_day >= 0.0 {
@@ -246,7 +246,7 @@ impl Visualization for Bonsai {
             self.prev_lon = ctx.longitude;
             let midday = midnight_utc_ms + 12.0 * 3_600_000.0;
             let times = get_times(midday, ctx.latitude, ctx.longitude);
-            self.phase = get_moon_phase(midday);
+            self.phase = get_moon_phase(midday) as f32;
             let (sunrise_day, _) = local_day_and_midnight(times.sunrise, ctx.tz_offset_secs);
             if times.sunrise.is_finite()
                 && times.sunset.is_finite()
@@ -269,7 +269,7 @@ impl Visualization for Bonsai {
         }
 
         let phase = if self.debug_moon_phase >= 0.0 {
-            self.debug_moon_phase
+            self.debug_moon_phase as f32
         } else {
             self.phase
         };
@@ -279,7 +279,7 @@ impl Visualization for Bonsai {
         };
 
         let day_period = get_day_period(t, &day);
-        let (palette1, palette2, palette_lerp) = match day_period {
+        let (palette1, palette2, palette_lerp_f64) = match day_period {
             DayPeriod::SunriseStart => (
                 &NIGHT_PALETTE,
                 &SUNX_PALETTE,
@@ -311,6 +311,7 @@ impl Visualization for Bonsai {
                 (&NIGHT_PALETTE, &NIGHT_PALETTE, l)
             }
         };
+        let palette_lerp = palette_lerp_f64 as f32;
 
         let queued_audio = match day_period {
             DayPeriod::Night | DayPeriod::SunsetEnd | DayPeriod::SunriseStart => {
@@ -331,19 +332,19 @@ impl Visualization for Bonsai {
         }
         let first_run = self.clouds.is_empty();
         while self.clouds.len() < MAX_CLOUDS {
-            let idx = (self.rng.next_f64() * palette1.clouds.len() as f64).floor() as usize;
+            let idx = (self.rng.next_f32() * palette1.clouds.len() as f32).floor() as usize;
             let idx = idx.min(palette1.clouds.len() - 1);
-            let vx = self.rng.next_f64() * (MAX_CLOUD_SPEED - MIN_CLOUD_SPEED) + MIN_CLOUD_SPEED;
+            let vx = self.rng.next_f32() * (MAX_CLOUD_SPEED - MIN_CLOUD_SPEED) + MIN_CLOUD_SPEED;
             let cloud_asset = palette1.clouds[idx];
             self.clouds.push(Cloud {
                 idx,
-                x: -(cloud_asset.width as f64)
+                x: -(cloud_asset.width as f32)
                     + if first_run {
-                        (self.rng.next_f64() * w).floor()
+                        (self.rng.next_f32() * w).floor()
                     } else {
                         0.0
                     },
-                y: (self.rng.next_f64() * (h - cloud_asset.height as f64) - 3.0).floor(),
+                y: (self.rng.next_f32() * (h - cloud_asset.height as f32) - 3.0).floor(),
                 vx,
             });
         }
@@ -362,14 +363,14 @@ impl Visualization for Bonsai {
         if self.foliage_flicker.len() < FOLIAGE_ADJUSTMENTS {
             let additions = FOLIAGE_ADJUSTMENTS - self.foliage_flicker.len();
             for _ in 0..additions {
-                let x = (self.rng.next_f64() * (foliage.width - 1) as f64).floor() as usize;
-                let y = (self.rng.next_f64() * (foliage.height - 1) as f64).floor() as usize;
+                let x = (self.rng.next_f32() * (foliage.width - 1) as f32).floor() as usize;
+                let y = (self.rng.next_f32() * (foliage.height - 1) as f32).floor() as usize;
                 let idx = (y * foliage.width + x) * 4;
                 let mut fc = Rgba::new(
-                    foliage.data[idx] as f64,
-                    foliage.data[idx + 1] as f64,
-                    foliage.data[idx + 2] as f64,
-                    foliage.data[idx + 3] as f64,
+                    foliage.data[idx] as f32,
+                    foliage.data[idx + 1] as f32,
+                    foliage.data[idx + 2] as f32,
+                    foliage.data[idx + 3] as f32,
                 );
                 if fc.a > 0.0 {
                     if fc.equals_u8(DAY_PALETTE.foliage_dark) {
@@ -379,16 +380,16 @@ impl Visualization for Bonsai {
                             .foliage_light
                             .lerp(palette2.foliage_light, palette_lerp);
                     } else if fc.equals_u8(DAY_PALETTE.foliage_light) {
-                        fc = if self.rng.next_f64() < 0.5 {
+                        fc = if self.rng.next_f32() < 0.5 {
                             palette1.foliage_mid.lerp(palette2.foliage_mid, palette_lerp)
                         } else {
                             Rgba::new(0.0, 0.0, 0.0, 0.0)
                         };
                     }
                     self.foliage_flicker.push(Flicker {
-                        x: self.cx - foliage.width as f64 / 2.0 + x as f64,
-                        y: y as f64 + 1.0,
-                        ttl: (self.rng.next_f64() * (MAX_FOLIAGE_TTL - MIN_FOLIAGE_TTL)
+                        x: self.cx - foliage.width as f32 / 2.0 + x as f32,
+                        y: y as f32 + 1.0,
+                        ttl: (self.rng.next_f32() * (MAX_FOLIAGE_TTL - MIN_FOLIAGE_TTL)
                             + MIN_FOLIAGE_TTL)
                             .floor(),
                         color: fc,
@@ -400,9 +401,9 @@ impl Visualization for Bonsai {
         // update attractors
         for a in &mut self.attractors {
             a.x += a.dx * speed;
-            if a.x > self.grid.res_x as f64 {
+            if a.x > self.grid.res_x as f32 {
                 a.x = 0.0;
-                a.y = self.rng.next_f64() * FLOW_GRID_RESOLUTION as f64;
+                a.y = self.rng.next_f32() * FLOW_GRID_RESOLUTION as f32;
             }
         }
         let attractors = &self.attractors;
@@ -432,8 +433,8 @@ impl Visualization for Bonsai {
         if self.particles.len() < MAX_PARTICLES {
             let additions = MAX_PARTICLES - self.particles.len();
             for _ in 0..additions {
-                let x = (self.rng.next_f64() * (foliage.width - 1) as f64).floor() as usize;
-                let y = (self.rng.next_f64() * (foliage.height - 1) as f64).floor() as usize;
+                let x = (self.rng.next_f32() * (foliage.width - 1) as f32).floor() as usize;
+                let y = (self.rng.next_f32() * (foliage.height - 1) as f32).floor() as usize;
                 let idx = (y * foliage.width + x) * 4;
                 if foliage.data[idx + 3] > 0 {
                     let mut c = palette1
@@ -443,12 +444,12 @@ impl Visualization for Bonsai {
                             palette1
                                 .foliage_light
                                 .lerp(palette2.foliage_light, palette_lerp),
-                            self.rng.next_f64(),
+                            self.rng.next_f32(),
                         );
                     c.a = 200.0;
                     self.particles.push(Particle {
-                        x: self.cx - foliage.width as f64 / 2.0 + x as f64,
-                        y: y as f64 + 1.0,
+                        x: self.cx - foliage.width as f32 / 2.0 + x as f32,
+                        y: y as f32 + 1.0,
                         color: c,
                     });
                 }
@@ -461,21 +462,21 @@ impl Visualization for Bonsai {
         let sky_bottom = palette1.sky_bottom.lerp(palette2.sky_bottom, palette_lerp);
         let sky_top = palette1.sky_top.lerp(palette2.sky_top, palette_lerp);
         for y in 0..self.height {
-            let c = sky_bottom.lerp(sky_top, 1.0 - (y + 1) as f64 / h);
-            bb.fg_color(c).draw_line(0.0, y as f64, w, y as f64);
+            let c = sky_bottom.lerp(sky_top, 1.0 - (y + 1) as f32 / h);
+            bb.fg_color(c).draw_line(0.0, y as f32, w, y as f32);
         }
 
         // stars
         if palette1.is_night || palette2.is_night {
             if self.stars.is_empty() {
                 for _ in 0..MAX_STARS {
-                    let r = self.rng.next_f64();
+                    let r = self.rng.next_f32();
                     self.stars.push(Star {
-                        x: (self.rng.next_f64() * (w - 1.0)).floor(),
+                        x: (self.rng.next_f32() * (w - 1.0)).floor(),
                         y: (r * r * (h - 1.0)).floor(),
                         color: Rgba::new(3.0, 15.0, 31.0, 64.0).lerp(
                             Rgba::new(38.0, 49.0, 58.0, 128.0),
-                            self.rng.next_f64(),
+                            self.rng.next_f32(),
                         ),
                     });
                 }
@@ -491,8 +492,8 @@ impl Visualization for Bonsai {
 
         // moon
         if palette1.is_night && palette2.is_night {
-            let mcx = MOON.width as f64 / 2.0;
-            let mcy = MOON.height as f64 / 2.0;
+            let mcx = MOON.width as f32 / 2.0;
+            let mcy = MOON.height as f32 / 2.0;
             let r2 = mcx * mcx;
             let moon_x = (mcx + self.cx + 5.0 + (palette_lerp * 3.0).powi(2) * self.cx).round();
             let moon_y = (mcy + h - h * palette_lerp * 3.0).round();
@@ -528,7 +529,7 @@ impl Visualization for Bonsai {
         }
 
         // foliage
-        let fx = self.cx - foliage.width as f64 / 2.0;
+        let fx = self.cx - foliage.width as f32 / 2.0;
         bb.draw_asset(fx, 1.0, palette1.foliage);
         if blend_second {
             bb.blend_mode(BlendMode::Alpha(palette_lerp))

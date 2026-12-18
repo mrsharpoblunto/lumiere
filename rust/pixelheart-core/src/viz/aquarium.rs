@@ -14,31 +14,31 @@ const WATER_BASE: Rgba = Rgba::new(0.0, 32.0, 64.0, 255.0);
 const WHITE: Rgba = Rgba::new(255.0, 255.0, 255.0, 255.0);
 const BLACK: Rgba = Rgba::new(0.0, 0.0, 0.0, 255.0);
 const FISH_COUNT: usize = 2;
-const FISH_VELOCITY: f64 = 10.0;
+const FISH_VELOCITY: f32 = 10.0;
 const FLOW_GRID_RESOLUTION: usize = 8;
 const BUBBLE_DENSITY: usize = 1;
-const BUBBLE_RISING_SPEED: f64 = 0.4;
-const MAX_WAVE_DEPTH: f64 = 6.0;
-const WAVE_STRENGTH: f64 = 0.6;
-const WAVE_SPEED: f64 = 0.06;
+const BUBBLE_RISING_SPEED: f32 = 0.4;
+const MAX_WAVE_DEPTH: f32 = 6.0;
+const WAVE_STRENGTH: f32 = 0.6;
+const WAVE_SPEED: f32 = 0.06;
 const ITERATIONS: usize = 1;
-const BASE_FRAME_TIME: f64 = 16.0;
+const BASE_FRAME_TIME: f32 = 16.0;
 
 struct MovableBase {
-    x: f64,
-    y: f64,
-    xo: f64,
-    yo: f64,
-    vx: f64,
-    vy: f64,
-    x_offset: f64,
-    y_offset: f64,
-    width: f64,
-    height: f64,
+    x: f32,
+    y: f32,
+    xo: f32,
+    yo: f32,
+    vx: f32,
+    vy: f32,
+    x_offset: f32,
+    y_offset: f32,
+    width: f32,
+    height: f32,
 }
 
 impl MovableBase {
-    fn new(top: f64, left: f64, bottom: f64, right: f64) -> Self {
+    fn new(top: f32, left: f32, bottom: f32, right: f32) -> Self {
         Self {
             x: 0.0,
             y: 0.0,
@@ -54,21 +54,21 @@ impl MovableBase {
     }
 
     #[inline]
-    fn px(&self, x: f64) -> f64 {
+    fn px(&self, x: f32) -> f32 {
         self.x + x * self.xo
     }
 
     #[inline]
-    fn py(&self, y: f64) -> f64 {
+    fn py(&self, y: f32) -> f32 {
         self.y + y * self.yo
     }
 
-    fn move_position(&mut self, dt: f64) {
+    fn move_position(&mut self, dt: f32) {
         self.x += self.xo * self.vx * (dt / 1000.0);
         self.y += self.yo * self.vy * (dt / 1000.0);
     }
 
-    fn bounding_rect(&self) -> (f64, f64, f64, f64) {
+    fn bounding_rect(&self) -> (f32, f32, f32, f32) {
         let top = if self.yo >= 0.0 {
             self.y + self.y_offset
         } else {
@@ -182,7 +182,7 @@ impl Fish {
                 bright,
                 dark,
             } => {
-                if !*puffed && rng.next_f64() < 0.002 {
+                if !*puffed && rng.next_f32() < 0.002 {
                     *puffed = true;
                     b.vy = -6.0;
                     b.vx *= 0.5;
@@ -266,19 +266,19 @@ impl Fish {
 
 #[derive(Clone, Copy)]
 struct Effector {
-    x: f64,
-    y: f64,
-    l: f64,
+    x: f32,
+    y: f32,
+    l: f32,
 }
 
 struct Kelp {
     chain: [Effector; 5],
     color: Rgba,
-    lerp_factor: f64,
+    lerp_factor: f32,
 }
 
 impl Kelp {
-    fn new(anchor_x: f64, anchor_y: f64, layer: usize, length: f64, rng: &mut Rng) -> Self {
+    fn new(anchor_x: f32, anchor_y: f32, layer: usize, length: f32, rng: &mut Rng) -> Self {
         let seg_len = length / 4.0;
         let mut chain = [Effector {
             x: anchor_x,
@@ -293,11 +293,11 @@ impl Kelp {
             };
         }
         let mut color = KELP;
-        color.g += (rng.next_f64() - 0.5) * KELP.g * 0.1;
+        color.g += (rng.next_f32() - 0.5) * KELP.g * 0.1;
         Self {
             chain,
             color,
-            lerp_factor: 1.0 - layer as f64 / FLOOR_LAYERS as f64,
+            lerp_factor: 1.0 - layer as f32 / FLOOR_LAYERS as f32,
         }
     }
 
@@ -341,18 +341,18 @@ fn fabrik_solve(chain: &mut [Effector], mut goal: Vec2, iterations: usize) {
 }
 
 struct Bubble {
-    x: f64,
-    y: f64,
-    r: f64,
-    lerp_factor: f64,
+    x: f32,
+    y: f32,
+    r: f32,
+    lerp_factor: f32,
 }
 
 struct Attractor {
-    x: f64,
-    y: f64,
-    dx: f64,
-    strength: f64,
-    max_distance: f64,
+    x: f32,
+    y: f32,
+    dx: f32,
+    strength: f32,
+    max_distance: f32,
 }
 
 pub struct Aquarium {
@@ -360,7 +360,7 @@ pub struct Aquarium {
     height: usize,
     grid: FlowGrid,
     attractors: [Attractor; 1],
-    sand_texture: Vec<f64>,
+    sand_texture: Vec<f32>,
     kelp: Vec<Vec<Kelp>>,
     movable: Vec<Vec<Fish>>,
     bubbles: Vec<Vec<Bubble>>,
@@ -372,7 +372,7 @@ impl Aquarium {
         let mut rng = Rng::new(seed);
         let mut sand_texture = Vec::with_capacity(SAND_TEXTURE_DENSITY * FLOOR_LAYERS);
         for _ in 0..(SAND_TEXTURE_DENSITY * FLOOR_LAYERS) {
-            sand_texture.push(rng.next_f64() * (width - 1) as f64);
+            sand_texture.push(rng.next_f32() * (width - 1) as f32);
         }
         let mut kelp = Vec::with_capacity(FLOOR_LAYERS);
         let mut movable = Vec::with_capacity(FLOOR_LAYERS);
@@ -380,26 +380,26 @@ impl Aquarium {
         for i in 0..FLOOR_LAYERS {
             let mut kl = Vec::with_capacity(KELP_DENSITY);
             for _ in 0..KELP_DENSITY {
-                let ay = (height - 1 - FLOOR_LAYERS + i) as f64;
+                let ay = (height - 1 - FLOOR_LAYERS + i) as f32;
                 kl.push(Kelp::new(
-                    rng.next_f64() * (width - 1) as f64,
+                    rng.next_f32() * (width - 1) as f32,
                     ay,
                     i,
-                    rng.next_f64() * ay,
+                    rng.next_f32() * ay,
                     &mut rng,
                 ));
             }
             kelp.push(kl);
             movable.push(Vec::new());
 
-            let max_h = (height - 1 - FLOOR_LAYERS + i) as f64;
+            let max_h = (height - 1 - FLOOR_LAYERS + i) as f32;
             let mut bl = Vec::with_capacity(BUBBLE_DENSITY);
             for _ in 0..BUBBLE_DENSITY {
                 bl.push(Bubble {
-                    x: rng.next_f64() * (width - 1) as f64,
-                    y: rng.next_f64() * max_h,
-                    r: rng.next_f64() * 2.0,
-                    lerp_factor: 1.0 - i as f64 / FLOOR_LAYERS as f64,
+                    x: rng.next_f32() * (width - 1) as f32,
+                    y: rng.next_f32() * max_h,
+                    r: rng.next_f32() * 2.0,
+                    lerp_factor: 1.0 - i as f32 / FLOOR_LAYERS as f32,
                 });
             }
             bubbles.push(bl);
@@ -428,14 +428,14 @@ impl Aquarium {
     }
 
     fn spawn_fish(&mut self) {
-        let layer = (self.rng.next_f64() * (FLOOR_LAYERS - 1) as f64).round() as usize;
-        let lf = (layer as f64 / FLOOR_LAYERS as f64 + 0.5).min(1.0);
-        let spawn = self.rng.next_f64();
-        let rand_color = |rng: &mut Rng, scale: f64| {
+        let layer = (self.rng.next_f32() * (FLOOR_LAYERS - 1) as f32).round() as usize;
+        let lf = (layer as f32 / FLOOR_LAYERS as f32 + 0.5).min(1.0);
+        let spawn = self.rng.next_f32();
+        let rand_color = |rng: &mut Rng, scale: f32| {
             Rgba::new(
-                (rng.next_f64() * scale).round(),
-                (rng.next_f64() * scale).round(),
-                (rng.next_f64() * scale).round(),
+                (rng.next_f32() * scale).round(),
+                (rng.next_f32() * scale).round(),
+                (rng.next_f32() * scale).round(),
                 255.0,
             )
         };
@@ -474,19 +474,19 @@ impl Aquarium {
                 },
             )
         };
-        let orientation = if self.rng.next_f64() < 0.5 { -1.0 } else { 1.0 };
-        let y = self.rng.next_f64()
-            * (self.height as f64 - base.height - FLOOR_LAYERS as f64 + layer as f64)
+        let orientation = if self.rng.next_f32() < 0.5 { -1.0 } else { 1.0 };
+        let y = self.rng.next_f32()
+            * (self.height as f32 - base.height - FLOOR_LAYERS as f32 + layer as f32)
             - base.y_offset;
         let x_off = base.width + base.x_offset;
-        base.vx = FISH_VELOCITY * (self.rng.next_f64() + 0.5);
+        base.vx = FISH_VELOCITY * (self.rng.next_f32() + 0.5);
         base.vy = 0.0;
         base.xo = orientation;
         base.yo = 1.0;
         base.x = if orientation > 0.0 {
             -x_off
         } else {
-            self.width as f64 + x_off
+            self.width as f32 + x_off
         };
         base.y = y;
         self.movable[layer].push(Fish { base, kind });
@@ -507,11 +507,11 @@ impl Visualization for Aquarium {
     }
 
     fn run(&mut self, bb: &mut Backbuffer, ctx: &FrameContext) -> Option<&'static str> {
-        let dt = ctx.dt_ms;
+        let dt = ctx.dt_ms as f32;
         let speed = dt / BASE_FRAME_TIME;
         for a in &mut self.attractors {
             a.x += a.dx * speed;
-            if a.x > (self.grid.res_x + 2) as f64 || a.x < -3.0 {
+            if a.x > (self.grid.res_x + 2) as f32 || a.x < -3.0 {
                 a.dx *= -1.0;
             }
         }
@@ -533,8 +533,8 @@ impl Visualization for Aquarium {
             v.normalize();
         });
 
-        let w = self.width as f64;
-        let h = self.height as f64;
+        let w = self.width as f32;
+        let h = self.height as f32;
 
         for layer in 0..FLOOR_LAYERS {
             for k in &mut self.kelp[layer] {
@@ -545,19 +545,19 @@ impl Visualization for Aquarium {
                 let end = Vec2::new(eff.x + vec.x, eff.y + vec.y);
                 fabrik_solve(&mut k.chain, end, ITERATIONS);
             }
-            let max_h = (self.height - 1 - FLOOR_LAYERS + layer) as f64;
+            let max_h = (self.height - 1 - FLOOR_LAYERS + layer) as f32;
             for b in &mut self.bubbles[layer] {
                 let vec = self
                     .grid
                     .get_vector(b.x.clamp(0.0, w - 1.0), b.y.clamp(0.0, h - 1.0));
                 b.x += vec.x * speed;
                 if b.x > w - 1.0 || b.x < 0.0 {
-                    b.x = self.rng.next_f64() * (w - 1.0);
+                    b.x = self.rng.next_f32() * (w - 1.0);
                 }
                 b.y += vec.y * BUBBLE_RISING_SPEED * speed;
                 if b.y > max_h || b.y < 0.0 {
                     b.y = max_h;
-                    b.x = self.rng.next_f64() * (w - 1.0);
+                    b.x = self.rng.next_f32() * (w - 1.0);
                 }
             }
         }
@@ -583,7 +583,7 @@ impl Visualization for Aquarium {
         bb.clear();
 
         for y in 0..self.height {
-            let yf = y as f64;
+            let yf = y as f32;
             let water = Rgba::new(
                 (WATER.r - yf).max(0.0),
                 (WATER.g - yf).max(0.0),
@@ -592,7 +592,7 @@ impl Visualization for Aquarium {
             );
             if y > self.height - FLOOR_LAYERS {
                 let layer = y - (self.height - FLOOR_LAYERS);
-                let lf = layer as f64 / FLOOR_LAYERS as f64;
+                let lf = layer as f32 / FLOOR_LAYERS as f32;
                 let light = water.lerp(SAND_BASE, lf);
                 let dark = water.lerp(SAND_DARK, lf);
                 bb.fg_color(light).draw_line(0.0, yf, w - 1.0, yf);
