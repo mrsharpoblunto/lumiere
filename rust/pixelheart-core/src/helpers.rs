@@ -1,17 +1,17 @@
 #[derive(Clone, Copy, Debug)]
 pub struct Vec2 {
-    pub x: f64,
-    pub y: f64,
+    pub x: f32,
+    pub y: f32,
 }
 
 impl Vec2 {
     #[inline]
-    pub const fn new(x: f64, y: f64) -> Self {
+    pub const fn new(x: f32, y: f32) -> Self {
         Self { x, y }
     }
 
     #[inline]
-    pub fn length(self) -> f64 {
+    pub fn length(self) -> f32 {
         (self.x * self.x + self.y * self.y).sqrt()
     }
 
@@ -27,20 +27,20 @@ impl Vec2 {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Rgba {
-    pub r: f64,
-    pub g: f64,
-    pub b: f64,
-    pub a: f64,
+    pub r: f32,
+    pub g: f32,
+    pub b: f32,
+    pub a: f32,
 }
 
 impl Rgba {
     #[inline]
-    pub const fn new(r: f64, g: f64, b: f64, a: f64) -> Self {
+    pub const fn new(r: f32, g: f32, b: f32, a: f32) -> Self {
         Self { r, g, b, a }
     }
 
     #[inline]
-    pub fn lerp(self, other: Self, t: f64) -> Self {
+    pub fn lerp(self, other: Self, t: f32) -> Self {
         let inv = 1.0 - t;
         Self {
             r: self.r * inv + other.r * t,
@@ -51,7 +51,7 @@ impl Rgba {
     }
 
     #[inline]
-    pub fn mul_clamped(self, f: f64, max: f64) -> Self {
+    pub fn mul_clamped(self, f: f32, max: f32) -> Self {
         Self {
             r: (self.r * f).min(max),
             g: (self.g * f).min(max),
@@ -69,7 +69,7 @@ impl Rgba {
     }
 
     #[inline]
-    pub fn luminance(self) -> f64 {
+    pub fn luminance(self) -> f32 {
         0.2126 * (self.r / 255.0) + 0.7152 * (self.g / 255.0) + 0.0722 * (self.b / 255.0)
     }
 
@@ -85,7 +85,7 @@ impl Rgba {
 }
 
 #[inline]
-pub fn lerp_f64(v0: f64, v1: f64, t: f64) -> f64 {
+pub fn lerp_f32(v0: f32, v1: f32, t: f32) -> f32 {
     v0 * (1.0 - t) + v1 * t
 }
 
@@ -101,7 +101,6 @@ impl Rng {
         } else {
             seed
         };
-        // Mix initial seed so small sequential seeds diverge immediately.
         let mut rng = Self { state };
         rng.next_u64();
         rng.next_u64();
@@ -119,7 +118,7 @@ impl Rng {
     }
 
     #[inline]
-    pub fn next_f64(&mut self) -> f64 {
-        (self.next_u64() >> 11) as f64 * (1.0 / ((1u64 << 53) as f64))
+    pub fn next_f32(&mut self) -> f32 {
+        (self.next_u64() >> 40) as f32 * (1.0 / ((1u32 << 24) as f32))
     }
 }

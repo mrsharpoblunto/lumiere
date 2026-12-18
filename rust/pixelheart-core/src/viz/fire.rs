@@ -1,49 +1,49 @@
 use crate::backbuffer::{Backbuffer, BlendMode};
 use crate::flow_grid::FlowGrid;
-use crate::helpers::{lerp_f64, Rgba, Rng, Vec2};
+use crate::helpers::{lerp_f32, Rgba, Rng, Vec2};
 use crate::viz::{FrameContext, Visualization};
 
 const MAX_PARTICLES: usize = 128;
-const MAX_SIZE: f64 = 12.0;
-const MIN_SIZE: f64 = 1.0;
+const MAX_SIZE: f32 = 12.0;
+const MIN_SIZE: f32 = 1.0;
 const FLOW_GRID_RESOLUTION: usize = 8;
-const MAX_ATTRACTOR_DISTANCE: f64 = 6.0;
-const ATTRACTOR_STRENGTH: f64 = 40.0;
-const ATTRACTOR_JITTER: f64 = 0.01;
-const BASE_FRAME_TIME: f64 = 16.0;
+const MAX_ATTRACTOR_DISTANCE: f32 = 6.0;
+const ATTRACTOR_STRENGTH: f32 = 40.0;
+const ATTRACTOR_JITTER: f32 = 0.01;
+const BASE_FRAME_TIME: f32 = 16.0;
 
 struct Particle {
-    x: f64,
-    y: f64,
-    age: f64,
-    ttl: f64,
-    size: f64,
-    bright: [f64; 3],
-    dim: [f64; 3],
+    x: f32,
+    y: f32,
+    age: f32,
+    ttl: f32,
+    size: f32,
+    bright: [f32; 3],
+    dim: [f32; 3],
 }
 
 impl Particle {
     fn reset(&mut self, rng: &mut Rng) {
-        self.x = rng.next_f64() * 63.0;
+        self.x = rng.next_f32() * 63.0;
         self.y = 31.0;
-        self.ttl = rng.next_f64() * 32.0;
+        self.ttl = rng.next_f32() * 32.0;
         self.bright = [
-            0.75 + rng.next_f64() * 0.25,
-            0.15 + rng.next_f64() * 0.25,
-            0.025 + rng.next_f64() * 0.125,
+            0.75 + rng.next_f32() * 0.25,
+            0.15 + rng.next_f32() * 0.25,
+            0.025 + rng.next_f32() * 0.125,
         ];
         self.dim = [0.0, 0.0, 0.0];
-        self.size = MIN_SIZE + rng.next_f64() * (MAX_SIZE - MIN_SIZE);
+        self.size = MIN_SIZE + rng.next_f32() * (MAX_SIZE - MIN_SIZE);
         self.age = 0.0;
     }
 }
 
 struct Attractor {
-    x: f64,
-    y: f64,
-    dx: f64,
-    strength: f64,
-    max_distance: f64,
+    x: f32,
+    y: f32,
+    dx: f32,
+    strength: f32,
+    max_distance: f32,
 }
 
 pub struct Fire {
@@ -76,14 +76,14 @@ impl Fire {
             Attractor {
                 x: 0.0,
                 y: -1.0,
-                dx: rng.next_f64() * 0.04 - 0.02,
+                dx: rng.next_f32() * 0.04 - 0.02,
                 strength: ATTRACTOR_STRENGTH,
                 max_distance: MAX_ATTRACTOR_DISTANCE,
             },
             Attractor {
-                x: (FLOW_GRID_RESOLUTION - 1) as f64,
+                x: (FLOW_GRID_RESOLUTION - 1) as f32,
                 y: -1.0,
-                dx: rng.next_f64() * 0.04 - 0.02,
+                dx: rng.next_f32() * 0.04 - 0.02,
                 strength: ATTRACTOR_STRENGTH,
                 max_distance: MAX_ATTRACTOR_DISTANCE,
             },
@@ -113,13 +113,13 @@ impl Visualization for Fire {
     }
 
     fn run(&mut self, backbuffer: &mut Backbuffer, ctx: &FrameContext) -> Option<&'static str> {
-        let speed = ctx.dt_ms / BASE_FRAME_TIME;
+        let speed = ctx.dt_ms as f32 / BASE_FRAME_TIME;
         for a in &mut self.attractors {
             a.x += a.dx * speed;
-            if self.rng.next_f64() < ATTRACTOR_JITTER {
+            if self.rng.next_f32() < ATTRACTOR_JITTER {
                 a.dx *= -1.0;
             }
-            if a.x > (self.grid.res_x - 1) as f64 {
+            if a.x > (self.grid.res_x - 1) as f32 {
                 a.dx = -a.dx.abs();
             }
             if a.x < 0.0 {
@@ -147,13 +147,13 @@ impl Visualization for Fire {
 
         backbuffer.clear();
 
-        let h_denom = (self.height - 1) as f64;
+        let h_denom = (self.height - 1) as f32;
         for i in (0..self.height).rev() {
-            let f = i as f64 / h_denom;
+            let f = i as f32 / h_denom;
             let c = Rgba::new(f.powi(6) * 255.0, (f * 0.25).powi(6) * 255.0, 0.0, 255.0);
             backbuffer
                 .fg_color(c)
-                .draw_line(0.0, i as f64, (self.width - 1) as f64, i as f64);
+                .draw_line(0.0, i as f32, (self.width - 1) as f32, i as f32);
         }
 
         backbuffer.blend_mode(BlendMode::AlphaAdditive(1.0));
@@ -169,9 +169,9 @@ impl Visualization for Fire {
             let l = 1.0 - p.age / p.ttl;
             let size = p.size * l * 0.5;
             let color = Rgba::new(
-                lerp_f64(p.dim[0], p.bright[0], l) * 255.0,
-                lerp_f64(p.dim[1], p.bright[1], l) * 255.0,
-                lerp_f64(p.dim[2], p.bright[2], l) * 255.0,
+                lerp_f32(p.dim[0], p.bright[0], l) * 255.0,
+                lerp_f32(p.dim[1], p.bright[1], l) * 255.0,
+                lerp_f32(p.dim[2], p.bright[2], l) * 255.0,
                 128.0,
             );
             backbuffer
