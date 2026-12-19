@@ -155,6 +155,24 @@ impl VizController {
         state
     }
 
+    /// Resets power, visualization, and volume back to factory defaults and removes persisted state.
+    pub fn reset_to_defaults(&self, source: ChangeSource) -> VizState {
+        let defaults = VizState::default();
+        {
+            let mut guard = self.state.lock().unwrap();
+            *guard = defaults;
+        }
+        let _ = fs::remove_file(&self.persist_path);
+        let _ = fs::remove_file(self.persist_path.with_extension("json.tmp"));
+        self.audio.master_volume(defaults.volume);
+        self.matrix.set_state(defaults.visualization, defaults.on);
+        let _ = self.events.send(VizChangeEvent {
+            state: defaults,
+            source,
+        });
+        defaults
+    }
+
     pub fn shutdown(&self) {
         self.matrix.shutdown();
         self.audio.shutdown();
