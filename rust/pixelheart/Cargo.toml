@@ -3,12 +3,25 @@ name = "pixelheart"
 version = "1.0.0"
 edition = "2021"
 
+[features]
+default = ["linux-updater"]
+# Linux/Pi tarball + atomic symlink updater backend.
+linux-updater = ["dep:flate2", "dep:tar"]
+# Enables ESP32 A/B partition OTA updates (streams raw firmware .bin into
+# inactive ota_0/ota_1 slot with bootloader rollback instead of Linux tar+symlink).
+# On `target_os = "espidf"` this drives `esp_idf_svc::ota::EspOta`; on host OSes
+# it uses a file-backed A/B slot simulator so the full OTA pipeline can be tested
+# locally with `cargo test --no-default-features --features esp-ota`.
+esp-ota = []
+# Umbrella ESP32 build flag (`cargo build --no-default-features --features esp32`).
+esp32 = ["esp-ota"]
+
 [dependencies]
 axum = "0.8"
 axum-server = { version = "0.9", features = ["tls-rustls-ring"] }
 base64 = "0.22"
 ed25519-dalek = { version = "2", features = ["rand_core"] }
-flate2 = "1"
+flate2 = { version = "1", optional = true }
 hap = { package = "edgelink-hap", version = "0.1.1" }
 hex = "0.4"
 libc = "0.2"
@@ -20,9 +33,12 @@ semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-tar = { version = "0.4", default-features = false }
+tar = { version = "0.4", default-features = false, optional = true }
 tokio = { version = "1", features = ["fs", "rt-multi-thread", "macros", "sync", "time", "signal"] }
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip", "json"] }
 
 [target.'cfg(all(target_os = "linux", any(target_arch = "arm", target_arch = "aarch64")))'.dependencies]
 rpi-led-matrix = { version = "0.4.0", default-features = false }
+
+[target.'cfg(target_os = "espidf")'.dependencies]
+esp-idf-svc = { version = "0.51", default-features = false, features = ["std", "alloc"] }

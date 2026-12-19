@@ -1,5 +1,7 @@
+use crate::config::AppConfig;
 use crate::controller::{ChangeSource, VizController, VizState};
 use crate::provisioning::{DeviceStatus, ProvisioningManager, WifiScanSnapshot};
+use crate::updater::{self, UpdateStatus};
 use crate::wifi::AP_GATEWAY_IP;
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{header, StatusCode};
@@ -8,6 +10,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::timeout;
@@ -16,6 +19,8 @@ use tokio::time::timeout;
 pub struct AppState {
     pub controller: Arc<VizController>,
     pub provisioning: Arc<ProvisioningManager>,
+    pub config: AppConfig,
+    pub update_in_progress: Arc<AtomicBool>,
     pub client_dir: PathBuf,
     pub production: bool,
 }
@@ -23,6 +28,8 @@ pub struct AppState {
 pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/api/1/status", get(get_status))
+        .route("/api/1/update/status", get(get_update_status))
+        .route("/api/1/update/check", post(trigger_update_check))
         .route("/api/1/wifi/networks", get(get_wifi_networks))
         .route("/api/1/wifi/rescan", post(trigger_wifi_rescan))
         .route("/api/1/wifi/connect", post(connect_wifi))
@@ -44,6 +51,54 @@ pub fn build_router(state: AppState) -> Router {
 
 async fn get_status(State(app): State<AppState>) -> Json<DeviceStatus> {
     Json(app.provisioning.status())
+}
+
+async fn get_update_status(State(app): State<AppState>) -> Json<UpdateStatus> {
+    let in_progress = app.update_in_progress.load(Ordering::SeqCst);
+    Json(updater::update_status(&app.config, in_progress))
+}
+
+#[derive(Serialize)]
+struct TriggerUpdateResponse {
+    started: bool,
+    backend: &'static str,
+}
+
+async fn trigger_update_check(
+    State(app): State<AppState>,
+) -> (StatusCode, Json<TriggerUpdateResponse>) {
+    let backend = if cfg!(feature = "esp-ota") {
+        "esp-ota"
+    } else {
+        "linux-symlink"
+    };
+    if app.update_in_progress.swap(true, Ordering::SeqCst) {
+        return (
+            StatusCode::CONFLICT,
+            Json(TriggerUpdateResponse {
+                started: false,
+                backend,
+            }),
+        );
+    }
+
+    let cfg = app.config.clone();
+    let flag = Arc::clone(&app.update_in_progress);
+    tokio::task::spawn_blocking(move || {
+        let res = updater::cmd_check_update(&cfg, true);
+        flag.store(false, Ordering::SeqCst);
+        if let Err(err) = res {
+            eprintln!("On-demand update check failed: {}", err);
+        }
+    });
+
+    (
+        StatusCode::ACCEPTED,
+        Json(TriggerUpdateResponse {
+            started: true,
+            backend,
+        }),
+    )
 }
 
 async fn get_wifi_networks(State(app): State<AppState>) -> Json<WifiScanSnapshot> {
