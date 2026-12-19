@@ -20,6 +20,7 @@ pub struct AppConfig {
     pub longitude: f64,
     pub fps: u32,
     pub persist_dir: PathBuf,
+    #[cfg_attr(feature = "esp-ota", allow(dead_code))]
     pub install_dir: PathBuf,
     pub audio_dir: PathBuf,
     pub client_dir: PathBuf,
@@ -38,7 +39,10 @@ pub struct AppConfig {
     pub mock_wifi_ip: String,
     pub update_manifest_url: String,
     pub update_pubkey_b64: Option<String>,
+    #[cfg_attr(feature = "esp-ota", allow(dead_code))]
     pub update_restart_cmd: String,
+    pub update_interval_secs: u64,
+    pub update_target: Option<String>,
 }
 
 impl AppConfig {
@@ -149,6 +153,18 @@ impl AppConfig {
             .filter(|s| !s.trim().is_empty());
         let update_restart_cmd = env::var("PIXELHEART_UPDATE_RESTART_CMD")
             .unwrap_or_else(|_| "systemctl restart pixelheart.service".into());
+        let default_update_interval = if cfg!(feature = "esp-ota") {
+            6 * 3600
+        } else {
+            0
+        };
+        let update_interval_secs = env::var("PIXELHEART_UPDATE_INTERVAL_SECS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(default_update_interval);
+        let update_target = env::var("PIXELHEART_UPDATE_TARGET")
+            .ok()
+            .filter(|s| !s.trim().is_empty());
 
         Self {
             production,
@@ -179,6 +195,8 @@ impl AppConfig {
             update_manifest_url,
             update_pubkey_b64,
             update_restart_cmd,
+            update_interval_secs,
+            update_target,
         }
     }
 }

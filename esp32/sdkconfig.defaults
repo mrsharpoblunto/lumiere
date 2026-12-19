@@ -1,0 +1,19 @@
+# PixelHeart ESP32-S3 ESP-IDF defaults for A/B OTA with automatic bootloader rollback
+
+# Enable automatic rollback if newly flashed OTA slot fails to call
+# `esp_ota_mark_app_valid_cancel_rollback()` before reboot / watchdog reset.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# Use dual 3 MB OTA slots (ota_0 + ota_1) defined in esp32/partitions.csv
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="esp32/partitions.csv"
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+
+# Enable built-in Mozilla root CA bundle for HTTPS manifest + R2 firmware fetches
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
+
+# Watchdog protects against hangs during pending-verify boot so bootloader rolls back
+CONFIG_ESP_TASK_WDT_EN=y
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=30
