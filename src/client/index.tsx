@@ -1461,7 +1461,7 @@ function App() {
           appearance: none;
           position: fixed;
           top: 8px;
-          right: calc(8px + env(scrollbar-width, 15px));
+          right: 8px;
           z-index: 100;
           width: 48px;
           height: 48px;
