@@ -4,35 +4,35 @@ use crate::helpers::Rgba;
 #[derive(Clone, Copy)]
 pub enum BlendMode {
     None,
-    Alpha(f64),
-    AlphaAdditive(f64),
+    Alpha(f32),
+    AlphaAdditive(f32),
     MoonPhase {
-        blend_op: f64,
-        moon_x: f64,
-        moon_y: f64,
-        r2: f64,
-        phase: f64,
+        blend_op: f32,
+        moon_x: f32,
+        moon_y: f32,
+        r2: f32,
+        phase: f32,
     },
 }
 
 #[inline]
-fn alpha_blend_pixel(src: [u8; 4], dest: &mut [u8], opacity: f64) {
+fn alpha_blend_pixel(src: [u8; 4], dest: &mut [u8], opacity: f32) {
     if src[3] > 0 {
-        let src_a = (src[3] as f64 / 255.0) * opacity;
+        let src_a = (src[3] as f32 * (1.0 / 255.0)) * opacity;
         let inv_a = 1.0 - src_a;
-        dest[0] = (src[0] as f64 * src_a + dest[0] as f64 * inv_a).round() as u8;
-        dest[1] = (src[1] as f64 * src_a + dest[1] as f64 * inv_a).round() as u8;
-        dest[2] = (src[2] as f64 * src_a + dest[2] as f64 * inv_a).round() as u8;
+        dest[0] = (src[0] as f32 * src_a + dest[0] as f32 * inv_a).round() as u8;
+        dest[1] = (src[1] as f32 * src_a + dest[1] as f32 * inv_a).round() as u8;
+        dest[2] = (src[2] as f32 * src_a + dest[2] as f32 * inv_a).round() as u8;
     }
 }
 
 #[inline]
-fn alpha_additive_pixel(src: [u8; 4], dest: &mut [u8], opacity: f64) {
+fn alpha_additive_pixel(src: [u8; 4], dest: &mut [u8], opacity: f32) {
     if src[3] > 0 {
-        let src_a = (src[3] as f64 / 255.0) * opacity;
-        dest[0] = (src[0] as f64 * src_a + dest[0] as f64).min(255.0).round() as u8;
-        dest[1] = (src[1] as f64 * src_a + dest[1] as f64).min(255.0).round() as u8;
-        dest[2] = (src[2] as f64 * src_a + dest[2] as f64).min(255.0).round() as u8;
+        let src_a = (src[3] as f32 * (1.0 / 255.0)) * opacity;
+        dest[0] = (src[0] as f32 * src_a + dest[0] as f32).min(255.0).round() as u8;
+        dest[1] = (src[1] as f32 * src_a + dest[1] as f32).min(255.0).round() as u8;
+        dest[2] = (src[2] as f32 * src_a + dest[2] as f32).min(255.0).round() as u8;
     }
 }
 
@@ -110,24 +110,24 @@ impl Backbuffer {
     }
 
     #[inline]
-    pub fn get_pixel(&self, x: f64, y: f64) -> Rgba {
-        if x < 0.0 || x >= self.width as f64 || y < 0.0 || y >= self.height as f64 {
+    pub fn get_pixel(&self, x: f32, y: f32) -> Rgba {
+        if x < 0.0 || x >= self.width as f32 || y < 0.0 || y >= self.height as f32 {
             return Rgba::new(0.0, 0.0, 0.0, 0.0);
         }
         let xi = x.floor() as usize;
         let yi = y.floor() as usize;
         let idx = (yi * self.width + xi) * 3;
         Rgba::new(
-            self.buffer[idx] as f64,
-            self.buffer[idx + 1] as f64,
-            self.buffer[idx + 2] as f64,
+            self.buffer[idx] as f32,
+            self.buffer[idx + 1] as f32,
+            self.buffer[idx + 2] as f32,
             255.0,
         )
     }
 
     #[inline]
-    pub fn set_pixel(&mut self, x: f64, y: f64) -> &mut Self {
-        if x < 0.0 || x >= self.width as f64 || y < 0.0 || y >= self.height as f64 {
+    pub fn set_pixel(&mut self, x: f32, y: f32) -> &mut Self {
+        if x < 0.0 || x >= self.width as f32 || y < 0.0 || y >= self.height as f32 {
             return self;
         }
         self.set_pixel_i(x.floor() as usize, y.floor() as usize);
@@ -153,7 +153,7 @@ impl Backbuffer {
         }
     }
 
-    pub fn draw_line(&mut self, x0: f64, y0: f64, x1: f64, y1: f64) -> &mut Self {
+    pub fn draw_line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32) -> &mut Self {
         let mut x0i = x0.floor() as i32;
         let mut y0i = y0.floor() as i32;
         let x1i = x1.floor() as i32;
@@ -194,7 +194,7 @@ impl Backbuffer {
         self
     }
 
-    pub fn draw_circle(&mut self, x: f64, y: f64, r: f64) -> &mut Self {
+    pub fn draw_circle(&mut self, x: f32, y: f32, r: f32) -> &mut Self {
         let xi = x.floor() as i32;
         let yi = y.floor() as i32;
         let ri = r.floor() as i32;
@@ -242,7 +242,7 @@ impl Backbuffer {
         self
     }
 
-    pub fn fill(&mut self, mut x0: f64, mut y0: f64, mut x1: f64, mut y1: f64) -> &mut Self {
+    pub fn fill(&mut self, mut x0: f32, mut y0: f32, mut x1: f32, mut y1: f32) -> &mut Self {
         if x0 > x1 {
             std::mem::swap(&mut x0, &mut x1);
         }
@@ -265,7 +265,7 @@ impl Backbuffer {
         self
     }
 
-    pub fn draw_asset(&mut self, x0: f64, y0: f64, asset: &Asset) -> &mut Self {
+    pub fn draw_asset(&mut self, x0: f32, y0: f32, asset: &Asset) -> &mut Self {
         let x0i = x0.floor() as i32;
         let y0i = y0.floor() as i32;
         let min_x = 0.max(-x0i);
@@ -304,8 +304,8 @@ impl Backbuffer {
                         r2,
                         phase,
                     } => {
-                        let rel_x = dx as f64 - moon_x + 1.0;
-                        let rel_y = dy as f64 - moon_y + 1.0;
+                        let rel_x = dx as f32 - moon_x + 1.0;
+                        let rel_y = dy as f32 - moon_y + 1.0;
                         let waxing = phase <= 0.5;
                         let captured_phase =
                             1.0 - (phase - if waxing { 0.0 } else { 0.5 }) * 4.0;

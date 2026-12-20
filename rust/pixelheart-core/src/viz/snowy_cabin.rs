@@ -5,35 +5,35 @@ use crate::helpers::{Rgba, Rng, Vec2};
 use crate::suncalc::{get_day_period, get_times, local_day_and_midnight, DayPeriod, SunInfo};
 use crate::viz::{DebugParamInfo, DebugParamKind, FrameContext, Visualization};
 
-const SNOW_SPAWN_RATE: f64 = 0.08;
-const SNOW_FALL_SPEED: f64 = 0.03;
-const SNOW_PARTICLE_MIN_X: f64 = 0.2;
+const SNOW_SPAWN_RATE: f32 = 0.08;
+const SNOW_FALL_SPEED: f32 = 0.03;
+const SNOW_PARTICLE_MIN_X: f32 = 0.2;
 
 const SNOW_GRID_RESOLUTION: usize = 8;
-const SNOW_ATTRACTOR_DISTANCE: f64 = 8.0;
-const SNOW_ATTRACTOR_STRENGTH: f64 = 0.7;
-const SNOW_ATTRACTOR_MIN_VELOCITY: f64 = 0.02;
-const SNOW_ATTRACTOR_MAX_VELOCITY: f64 = 0.04;
+const SNOW_ATTRACTOR_DISTANCE: f32 = 8.0;
+const SNOW_ATTRACTOR_STRENGTH: f32 = 0.7;
+const SNOW_ATTRACTOR_MIN_VELOCITY: f32 = 0.02;
+const SNOW_ATTRACTOR_MAX_VELOCITY: f32 = 0.04;
 
 const MAX_STARS: usize = 96;
 
 const SMOKE_EMIT_INTERVAL: u64 = 60;
-const SMOKE_RISE_SPEED: f64 = 0.04;
-const SMOKE_INITIAL_SIZE: f64 = 2.0;
-const SMOKE_TTL: f64 = 240.0;
+const SMOKE_RISE_SPEED: f32 = 0.04;
+const SMOKE_INITIAL_SIZE: f32 = 2.0;
+const SMOKE_TTL: f32 = 240.0;
 
 const AURORA_CONTROL_POINTS: usize = 7;
 const AURORA_SAMPLES: usize = 16;
-const AURORA_FALLOFF_UP: f64 = 12.0;
-const AURORA_FALLOFF_DOWN: f64 = 12.0;
-const AURORA_MAX_INTENSITY: f64 = 0.7;
+const AURORA_FALLOFF_UP: f32 = 12.0;
+const AURORA_FALLOFF_DOWN: f32 = 12.0;
+const AURORA_MAX_INTENSITY: f32 = 0.7;
 const AURORA_DRIFT_SPEED: f64 = 0.001;
 const AURORA_REGION_BOTTOM: usize = 26;
 
-const BASE_FRAME_TIME: f64 = 16.0;
+const BASE_FRAME_TIME: f32 = 16.0;
 
 #[inline]
-fn catmull_rom_segment(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, t: f64) -> Vec2 {
+fn catmull_rom_segment(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, t: f32) -> Vec2 {
     let t2 = t * t;
     let t3 = t2 * t;
     Vec2::new(
@@ -50,19 +50,19 @@ fn catmull_rom_segment(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, t: f64) -> Vec2 {
 
 #[derive(Clone, Copy)]
 struct CurveSample {
-    x: f64,
-    y: f64,
+    x: f32,
+    y: f32,
 }
 
 fn sample_spline(points: &[Vec2; AURORA_CONTROL_POINTS]) -> [CurveSample; AURORA_SAMPLES + 1] {
     let n = AURORA_CONTROL_POINTS;
-    let segments = (n - 1) as f64;
+    let segments = (n - 1) as f32;
     let mut samples = [CurveSample { x: 0.0, y: 0.0 }; AURORA_SAMPLES + 1];
     for si in 0..=AURORA_SAMPLES {
-        let global_t = si as f64 / AURORA_SAMPLES as f64;
+        let global_t = si as f32 / AURORA_SAMPLES as f32;
         let scaled = global_t * segments;
         let seg = (scaled.floor() as usize).min(n - 2);
-        let local_t = scaled - seg as f64;
+        let local_t = scaled - seg as f32;
         let p0 = points[seg.saturating_sub(1)];
         let p1 = points[seg];
         let p2 = points[(seg + 1).min(n - 1)];
@@ -74,7 +74,7 @@ fn sample_spline(points: &[Vec2; AURORA_CONTROL_POINTS]) -> [CurveSample; AURORA
 }
 
 #[inline]
-fn curve_y_at_x(px: f64, samples: &[CurveSample; AURORA_SAMPLES + 1]) -> f64 {
+fn curve_y_at_x(px: f32, samples: &[CurveSample; AURORA_SAMPLES + 1]) -> f32 {
     if px <= samples[0].x {
         return samples[0].y;
     }
@@ -94,30 +94,30 @@ fn curve_y_at_x(px: f64, samples: &[CurveSample; AURORA_SAMPLES + 1]) -> f64 {
 }
 
 #[inline]
-fn hash2d(x: i32, y: i32) -> f64 {
+fn hash2d(x: i32, y: i32) -> f32 {
     let mut n = x
         .wrapping_mul(374_761_393)
         .wrapping_add(y.wrapping_mul(668_265_263));
     n = ((n >> 13) ^ n).wrapping_mul(1_274_126_177);
-    ((n ^ (n >> 16)) & 0x7fff_ffff) as f64 / 2_147_483_647.0
+    ((n ^ (n >> 16)) & 0x7fff_ffff) as f32 * (1.0 / 2_147_483_647.0)
 }
 
 #[inline]
-fn hash3d(x: i32, y: i32, z: i32) -> f64 {
+fn hash3d(x: i32, y: i32, z: i32) -> f32 {
     let mut n = x
         .wrapping_mul(374_761_393)
         .wrapping_add(y.wrapping_mul(668_265_263))
         .wrapping_add(z.wrapping_mul(1_440_670_441));
     n = ((n >> 13) ^ n).wrapping_mul(1_274_126_177);
-    ((n ^ (n >> 16)) & 0x7fff_ffff) as f64 / 2_147_483_647.0
+    ((n ^ (n >> 16)) & 0x7fff_ffff) as f32 * (1.0 / 2_147_483_647.0)
 }
 
 #[inline]
-fn value_noise_2d(x: f64, y: f64) -> f64 {
+fn value_noise_2d(x: f32, y: f32) -> f32 {
     let ix = x.floor() as i32;
     let iy = y.floor() as i32;
-    let fx = x - ix as f64;
-    let fy = y - iy as f64;
+    let fx = x - ix as f32;
+    let fy = y - iy as f32;
     let sx = fx * fx * (3.0 - 2.0 * fx);
     let sy = fy * fy * (3.0 - 2.0 * fy);
     let n00 = hash2d(ix, iy);
@@ -131,13 +131,13 @@ fn value_noise_2d(x: f64, y: f64) -> f64 {
 }
 
 #[inline]
-fn value_noise_3d(x: f64, y: f64, z: f64) -> f64 {
+fn value_noise_3d(x: f32, y: f32, z: f32) -> f32 {
     let ix = x.floor() as i32;
     let iy = y.floor() as i32;
     let iz = z.floor() as i32;
-    let fx = x - ix as f64;
-    let fy = y - iy as f64;
-    let fz = z - iz as f64;
+    let fx = x - ix as f32;
+    let fy = y - iy as f32;
+    let fz = z - iz as f32;
     let sx = fx * fx * (3.0 - 2.0 * fx);
     let sy = fy * fy * (3.0 - 2.0 * fy);
     let sz = fz * fz * (3.0 - 2.0 * fz);
@@ -160,78 +160,100 @@ fn value_noise_3d(x: f64, y: f64, z: f64) -> f64 {
 }
 
 #[inline]
-fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     let v = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
     v * v * (3.0 - 2.0 * v)
 }
 
+/// Pre-wrapped per-frame aurora time parameters computed once in f64 so f32
+/// per-pixel noise retains full sub-millisecond smoothness at large Unix timestamps.
+struct AuroraTimes {
+    s1: f32,
+    s2: f32,
+    s3: f32,
+    g1: f32,
+    g2: f32,
+    c1: f32,
+    c2: f32,
+}
+
+impl AuroraTimes {
+    fn from_unix_ms(t: f64) -> Self {
+        // Wrap at 4096.0 (exact power of 2 in value noise lattice space) to keep f32 precision high.
+        const WRAP: f64 = 4096.0;
+        Self {
+            s1: ((t * 0.00004) % WRAP) as f32,
+            s2: ((t * 0.00003) % WRAP) as f32,
+            s3: ((t * 0.00002) % WRAP) as f32,
+            g1: ((t * 0.00003) % WRAP) as f32,
+            g2: ((t * 0.00005) % WRAP) as f32,
+            c1: ((t * 0.00012) % WRAP) as f32,
+            c2: ((t * 0.00012 * 0.6) % WRAP) as f32,
+        }
+    }
+}
+
 #[inline]
-fn aurora_shimmer(px: f64, curve_y: f64, time: f64) -> f64 {
-    let t1 = time * 0.00004;
-    let t2 = time * 0.00003;
-    let t3 = time * 0.00002;
-    let n1 = value_noise_2d(px * 0.35 + t1 * 0.7, curve_y * 0.6 - t1 * 1.1);
-    let n2 = value_noise_2d(px * 0.7 - t2 * 0.9, curve_y * 0.4 + t2 * 0.6);
-    let n3 = value_noise_2d(px * 0.1 + t3 * 1.2, curve_y * 0.15 - t3 * 0.7);
+fn aurora_shimmer(px: f32, curve_y: f32, at: &AuroraTimes) -> f32 {
+    let n1 = value_noise_2d(px * 0.35 + at.s1 * 0.7, curve_y * 0.6 - at.s1 * 1.1);
+    let n2 = value_noise_2d(px * 0.7 - at.s2 * 0.9, curve_y * 0.4 + at.s2 * 0.6);
+    let n3 = value_noise_2d(px * 0.1 + at.s3 * 1.2, curve_y * 0.15 - at.s3 * 0.7);
     let detail = n1 * 0.4 + n2 * 0.2;
     let broad = 0.15 + n3 * 0.85;
     (0.15 + 0.85 * detail) * broad
 }
 
 #[inline]
-fn color_gradient_noise(px: f64, curve_y: f64, time: f64) -> f64 {
-    let t1 = time * 0.00003;
-    let t2 = time * 0.00005;
-    let n1 = value_noise_2d(px * 0.4 + t1 * 1.3, curve_y * 0.08 - t1 * 0.3);
-    let n2 = value_noise_2d(px * 0.18 - t2 * 0.6, curve_y * 0.04 + t2 * 0.4);
-    let n3 = value_noise_2d(px * 0.8 + t1 * 0.4, curve_y * 0.06 + t2 * 0.2);
+fn color_gradient_noise(px: f32, curve_y: f32, at: &AuroraTimes) -> f32 {
+    let n1 = value_noise_2d(px * 0.4 + at.g1 * 1.3, curve_y * 0.08 - at.g1 * 0.3);
+    let n2 = value_noise_2d(px * 0.18 - at.g2 * 0.6, curve_y * 0.04 + at.g2 * 0.4);
+    let n3 = value_noise_2d(px * 0.8 + at.g1 * 0.4, curve_y * 0.06 + at.g2 * 0.2);
     (n1 - 0.5) * 0.5 + (n2 - 0.5) * 0.4 + (n3 - 0.5) * 0.2
 }
 
 #[inline]
-fn color_cycle_noise(px: f64, time: f64) -> f64 {
-    let t = time * 0.00012;
-    let n1 = value_noise_3d(px * 0.25, 0.0, t);
-    let n2 = value_noise_3d(px * 0.1, 5.7, t * 0.6);
+fn color_cycle_noise(px: f32, at: &AuroraTimes) -> f32 {
+    let n1 = value_noise_3d(px * 0.25, 0.0, at.c1);
+    let n2 = value_noise_3d(px * 0.1, 5.7, at.c2);
     let raw = n1 * 0.6 + n2 * 0.4;
     smoothstep(0.2, 0.8, raw)
 }
 
 struct SnowAttractor {
-    x: f64,
-    y: f64,
-    dx: f64,
-    strength: f64,
-    max_distance: f64,
+    x: f32,
+    y: f32,
+    dx: f32,
+    strength: f32,
+    max_distance: f32,
 }
 
 struct SnowParticle {
-    x: f64,
-    y: f64,
+    x: f32,
+    y: f32,
     color: Rgba,
 }
 
 struct SmokeParticle {
-    x: f64,
-    y: f64,
-    age: f64,
-    ttl: f64,
+    x: f32,
+    y: f32,
+    age: f32,
+    ttl: f32,
 }
 
 struct Star {
-    x: f64,
-    y: f64,
+    x: f32,
+    y: f32,
     color: Rgba,
 }
 
 struct Osc {
     phase: f64,
     freq: f64,
-    amp: f64,
+    amp: f32,
 }
 
 struct AuroraControlPoint {
-    base_y: f64,
+    base_y: f32,
     oscillations: [Osc; 3],
 }
 
@@ -282,9 +304,9 @@ impl SnowyCabin {
     pub fn new(width: usize, height: usize, seed: u64) -> Self {
         let mut rng = Rng::new(seed);
         let mk_att = |rng: &mut Rng| SnowAttractor {
-            x: rng.next_f64() * SNOW_GRID_RESOLUTION as f64,
-            y: rng.next_f64() * SNOW_GRID_RESOLUTION as f64,
-            dx: rng.next_f64() * (SNOW_ATTRACTOR_MAX_VELOCITY - SNOW_ATTRACTOR_MIN_VELOCITY)
+            x: rng.next_f32() * SNOW_GRID_RESOLUTION as f32,
+            y: rng.next_f32() * SNOW_GRID_RESOLUTION as f32,
+            dx: rng.next_f32() * (SNOW_ATTRACTOR_MAX_VELOCITY - SNOW_ATTRACTOR_MIN_VELOCITY)
                 + SNOW_ATTRACTOR_MIN_VELOCITY,
             strength: SNOW_ATTRACTOR_STRENGTH,
             max_distance: SNOW_ATTRACTOR_DISTANCE,
@@ -293,23 +315,23 @@ impl SnowyCabin {
         let a1 = mk_att(&mut rng);
 
         let aurora_points = std::array::from_fn(|i| {
-            let f = i as f64 / (AURORA_CONTROL_POINTS - 1) as f64;
+            let f = i as f32 / (AURORA_CONTROL_POINTS - 1) as f32;
             let edge_factor = 1.0 - (f - 0.5).abs() * 1.2;
             let oscillations = std::array::from_fn(|_| Osc {
-                phase: rng.next_f64() * std::f64::consts::PI * 2.0,
-                freq: AURORA_DRIFT_SPEED * (0.6 + rng.next_f64() * 1.2),
-                amp: (0.5 + rng.next_f64() * 1.5) * edge_factor,
+                phase: rng.next_f32() as f64 * std::f64::consts::TAU,
+                freq: AURORA_DRIFT_SPEED * (0.6 + rng.next_f32() as f64 * 1.2),
+                amp: (0.5 + rng.next_f32() * 1.5) * edge_factor,
             });
             AuroraControlPoint {
                 base_y: 4.0
-                    + rng.next_f64() * 4.0 * edge_factor
-                    + (f * std::f64::consts::PI).sin() * 3.0,
+                    + rng.next_f32() * 4.0 * edge_factor
+                    + (f * std::f32::consts::PI).sin() * 3.0,
                 oscillations,
             }
         });
 
-        let aurora_hue_offset = rng.next_f64();
-        let aurora_hue_drift = 0.00005 + rng.next_f64() * 0.0001;
+        let aurora_hue_offset = rng.next_f32() as f64;
+        let aurora_hue_drift = 0.00005 + rng.next_f32() as f64 * 0.0001;
 
         Self {
             width,
@@ -361,9 +383,9 @@ impl Visualization for SnowyCabin {
     }
 
     fn run(&mut self, bb: &mut Backbuffer, ctx: &FrameContext) -> Option<&'static str> {
-        let speed = ctx.dt_ms / BASE_FRAME_TIME;
-        let w = self.width as f64;
-        let h = self.height as f64;
+        let speed = ctx.dt_ms as f32 / BASE_FRAME_TIME;
+        let w = self.width as f32;
+        let h = self.height as f32;
 
         let mut t = ctx.unix_ms;
         if self.debug_time_of_day >= 0.0 {
@@ -414,7 +436,7 @@ impl Visualization for SnowyCabin {
             snow2,
             sky1,
             sky2,
-            palette_lerp,
+            palette_lerp_f64,
             is_night_1,
             is_night_2,
         ) = match day_period {
@@ -499,13 +521,14 @@ impl Visualization for SnowyCabin {
                 )
             }
         };
+        let palette_lerp = palette_lerp_f64 as f32;
 
         // Update snow attractors
         for a in &mut self.snow_attractors {
             a.x += a.dx * speed;
-            if a.x > self.snow_grid.res_x as f64 {
+            if a.x > self.snow_grid.res_x as f32 {
                 a.x = 0.0;
-                a.y = self.rng.next_f64() * SNOW_GRID_RESOLUTION as f64;
+                a.y = self.rng.next_f32() * SNOW_GRID_RESOLUTION as f32;
             }
         }
         let attractors = &self.snow_attractors;
@@ -531,21 +554,21 @@ impl Visualization for SnowyCabin {
                 i += 1;
             }
         }
-        if self.rng.next_f64() < SNOW_SPAWN_RATE * speed {
-            let edge = self.rng.next_f64();
+        if self.rng.next_f32() < SNOW_SPAWN_RATE * speed {
+            let edge = self.rng.next_f32();
             let (sx, sy) = if edge < 0.7 {
-                (self.rng.next_f64() * w, -self.rng.next_f64() * 4.0)
+                (self.rng.next_f32() * w, -self.rng.next_f32() * 4.0)
             } else if edge < 0.85 {
-                (0.0, self.rng.next_f64() * h)
+                (0.0, self.rng.next_f32() * h)
             } else {
-                (w - 1.0, self.rng.next_f64() * h)
+                (w - 1.0, self.rng.next_f32() * h)
             };
             self.snow_particles.push(SnowParticle {
                 x: sx,
                 y: sy,
                 color: snow1.lerp(snow2, palette_lerp).lerp(
                     Rgba::new(255.0, 255.0, 255.0, 200.0),
-                    self.rng.next_f64() * 0.3,
+                    self.rng.next_f32() * 0.3,
                 ),
             });
         }
@@ -572,10 +595,10 @@ impl Visualization for SnowyCabin {
         self.smoke_frame_count += 1;
         if self.smoke_frame_count % SMOKE_EMIT_INTERVAL == 0 {
             self.smoke_particles.push(SmokeParticle {
-                x: chimney_x + (self.rng.next_f64() - 0.5),
+                x: chimney_x + (self.rng.next_f32() - 0.5),
                 y: chimney_y,
                 age: 0.0,
-                ttl: SMOKE_TTL * (0.8 + self.rng.next_f64() * 0.4),
+                ttl: SMOKE_TTL * (0.8 + self.rng.next_f32() * 0.4),
             });
         }
 
@@ -585,14 +608,14 @@ impl Visualization for SnowyCabin {
         let sky_bottom = sky1.bottom.lerp(sky2.bottom, palette_lerp);
         let sky_top = sky1.top.lerp(sky2.top, palette_lerp);
         for y in 0..self.height {
-            let sky_t = 1.0 - (y + 1) as f64 / h;
+            let sky_t = 1.0 - (y + 1) as f32 / h;
             bb.fg_color(sky_bottom.lerp(sky_top, sky_t))
-                .draw_line(0.0, y as f64, w, y as f64);
+                .draw_line(0.0, y as f32, w, y as f32);
         }
 
         // Aurora
         let aurora_alpha = if day_period == DayPeriod::Night {
-            let fade_zone = 0.15;
+            let fade_zone = 0.15_f32;
             if palette_lerp < fade_zone {
                 palette_lerp / fade_zone
             } else if palette_lerp > 1.0 - fade_zone {
@@ -607,26 +630,28 @@ impl Visualization for SnowyCabin {
         if aurora_alpha > 0.0 {
             let control_points: [Vec2; AURORA_CONTROL_POINTS] = std::array::from_fn(|i| {
                 let cp = &self.aurora_points[i];
-                let mut y_off = 0.0;
+                let mut y_off = 0.0_f32;
                 for osc in &cp.oscillations {
-                    y_off += (t * osc.freq + osc.phase).sin() * osc.amp;
+                    let angle = ((t * osc.freq + osc.phase) % std::f64::consts::TAU) as f32;
+                    y_off += angle.sin() * osc.amp;
                 }
-                let x_frac = i as f64 / (AURORA_CONTROL_POINTS - 1) as f64;
+                let x_frac = i as f32 / (AURORA_CONTROL_POINTS - 1) as f32;
                 Vec2::new(-2.0 + (w + 4.0) * x_frac, cp.base_y + y_off)
             });
             let frame_samples = sample_spline(&control_points);
-            let hue = (self.aurora_hue_offset + t * self.aurora_hue_drift) % 1.0;
+            let hue = ((self.aurora_hue_offset + t * self.aurora_hue_drift) % 1.0) as f32;
+            let at = AuroraTimes::from_unix_ms(t);
 
             bb.blend_mode(BlendMode::AlphaAdditive(1.0));
             for px in 0..self.width {
-                let pxf = px as f64;
+                let pxf = px as f32;
                 let curve_y = curve_y_at_x(pxf, &frame_samples);
-                let shimmer = aurora_shimmer(pxf, curve_y, t);
-                let color_shift = color_gradient_noise(pxf, curve_y, t);
-                let palette_cycle = color_cycle_noise(pxf, t);
+                let shimmer = aurora_shimmer(pxf, curve_y, &at);
+                let color_shift = color_gradient_noise(pxf, curve_y, &at);
+                let palette_cycle = color_cycle_noise(pxf, &at);
 
                 for py in 0..AURORA_REGION_BOTTOM {
-                    let vert_dist = py as f64 - curve_y;
+                    let vert_dist = py as f32 - curve_y;
                     let is_below = vert_dist > 0.0;
                     let abs_dist = vert_dist.abs();
                     let falloff = if is_below {
@@ -681,13 +706,13 @@ impl Visualization for SnowyCabin {
         if is_night_1 || is_night_2 {
             if self.stars.is_empty() {
                 for _ in 0..MAX_STARS {
-                    let r = self.rng.next_f64();
+                    let r = self.rng.next_f32();
                     self.stars.push(Star {
-                        x: (self.rng.next_f64() * (w - 1.0)).floor(),
+                        x: (self.rng.next_f32() * (w - 1.0)).floor(),
                         y: (r * r * (h * 0.5)).floor(),
                         color: Rgba::new(3.0, 15.0, 31.0, 54.0).lerp(
                             Rgba::new(38.0, 49.0, 58.0, 112.0),
-                            self.rng.next_f64(),
+                            self.rng.next_f32(),
                         ),
                     });
                 }
@@ -714,9 +739,9 @@ impl Visualization for SnowyCabin {
 
         // Chimney smoke
         let smoke_base_alpha = match day_period {
-            DayPeriod::Day => 180.0,
-            DayPeriod::Night => 80.0,
-            _ => 120.0,
+            DayPeriod::Day => 180.0_f32,
+            DayPeriod::Night => 80.0_f32,
+            _ => 120.0_f32,
         };
         bb.blend_mode(BlendMode::Alpha(1.0));
         for s in &self.smoke_particles {
