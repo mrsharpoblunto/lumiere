@@ -26,6 +26,8 @@ pub trait WifiBackend: Send + Sync {
     /// Attempts to connect to `ssid` with `password`. On success returns assigned IPv4.
     /// On failure removes the broken profile so the device can cleanly return to AP mode.
     fn connect(&self, ssid: &str, password: &str, timeout: Duration) -> Result<String, String>;
+    /// Forgets all saved Wi-Fi profiles and disconnects the wireless interface (factory reset).
+    fn forget_wifi(&self) -> Result<(), String>;
 }
 
 /// Real Raspberry Pi OS (Bookworm+) Wi-Fi controller backed by NetworkManager (`nmcli`).
@@ -211,6 +213,20 @@ impl WifiBackend for NetworkManagerBackend {
         let _ = self.run_nmcli(&["connection", "delete", ssid]);
         Err(format!("Connected to '{}' but did not receive an IPv4 address", ssid))
     }
+
+    fn forget_wifi(&self) -> Result<(), String> {
+        let _ = self.stop_ap();
+        let _ = self.run_nmcli(&["device", "disconnect", &self.iface]);
+        if let Ok(list) = self.run_nmcli(&["-t", "-f", "UUID,TYPE", "connection", "show"]) {
+            for line in list.lines() {
+                let parts = split_nmcli_escaped(line);
+                if parts.len() >= 2 && parts[1] == "802-11-wireless" && !parts[0].is_empty() {
+                    let _ = self.run_nmcli(&["connection", "delete", "uuid", &parts[0]]);
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Reads the last 4 hex characters of the Raspberry Pi CPU serial number.
@@ -378,6 +394,13 @@ impl WifiBackend for MockWifiBackend {
         } else {
             Err(format!("Incorrect password for '{}'", ssid))
         }
+    }
+
+    fn forget_wifi(&self) -> Result<(), String> {
+        let mut st = self.state.lock().unwrap();
+        st.connected = None;
+        st.ap_ssid = None;
+        Ok(())
     }
 }
 

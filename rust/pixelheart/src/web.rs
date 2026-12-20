@@ -33,6 +33,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/1/wifi/networks", get(get_wifi_networks))
         .route("/api/1/wifi/rescan", post(trigger_wifi_rescan))
         .route("/api/1/wifi/connect", post(connect_wifi))
+        .route("/api/1/factory-reset", post(factory_reset))
         .route("/api/1/poll-state", get(poll_state))
         .route("/api/1/report-error", post(report_error))
         .route("/api/1/toggle-on", post(toggle_on))
@@ -142,6 +143,27 @@ async fn connect_wifi(
             ssid,
         }),
     ))
+}
+
+#[derive(Serialize)]
+struct FactoryResetResponse {
+    success: bool,
+    ap_ssid: String,
+}
+
+async fn factory_reset(
+    State(app): State<AppState>,
+) -> (StatusCode, Json<FactoryResetResponse>) {
+    let ap_ssid = app
+        .provisioning
+        .factory_reset(app.config.persist_dir.clone(), Arc::clone(&app.controller));
+    (
+        StatusCode::ACCEPTED,
+        Json(FactoryResetResponse {
+            success: true,
+            ap_ssid,
+        }),
+    )
 }
 
 async fn captive_portal_redirect(State(app): State<AppState>) -> Response {

@@ -1,8 +1,10 @@
+use crate::controller::{ChangeSource, VizController};
 use crate::matrix::{MatrixDisplayMode, MatrixHandle};
 use crate::wifi::{WifiBackend, WifiNetwork, AP_GATEWAY_IP};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -63,6 +65,7 @@ pub struct ProvisioningManager {
     matrix: MatrixHandle,
     setup_path: PathBuf,
     http_port: u16,
+    scanner_started: AtomicBool,
     on_connected_hook: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
     inner: Mutex<Inner>,
 }
@@ -95,6 +98,7 @@ impl ProvisioningManager {
             matrix,
             setup_path,
             http_port,
+            scanner_started: AtomicBool::new(false),
             on_connected_hook: Mutex::new(None),
             inner: Mutex::new(Inner {
                 mode: initial_mode,
@@ -181,8 +185,12 @@ impl ProvisioningManager {
         }
 
         self.enter_setup_ap(None).await;
+    }
 
-        // Background scanner: periodically refreshes Wi-Fi list while in SetupAp mode.
+    fn ensure_scanner_started(self: &Arc<Self>) {
+        if self.scanner_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
         let mgr = Arc::clone(self);
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(20));
@@ -228,6 +236,7 @@ impl ProvisioningManager {
         );
         self.matrix
             .set_display_mode(MatrixDisplayMode::SetupQr(setup_url));
+        self.ensure_scanner_started();
     }
 
     fn enter_connected_qr(&self, ssid: String, ip: String) {
@@ -332,5 +341,120 @@ impl ProvisioningManager {
                 }
             }
         });
+    }
+
+    /// Forgets saved Wi-Fi credentials, clears persisted settings & HomeKit pairing data,
+    /// resets controller state to factory defaults, and re-enters Setup AP + QR mode.
+    /// Returns the setup AP SSID (`pixelheart_<uid>`) immediately so the HTTP caller can
+    /// display reconnect instructions before Wi-Fi drops.
+    pub fn factory_reset(
+        self: &Arc<Self>,
+        persist_dir: PathBuf,
+        controller: Arc<VizController>,
+    ) -> String {
+        let ap_ssid = self.ap_ssid.clone();
+
+        // Reset visualization state immediately so the matrix + clients reflect defaults.
+        controller.reset_to_defaults(ChangeSource::Web);
+
+        // Clear persisted user state (keeping OTA partition metadata intact).
+        for file in [
+            "setup.json",
+            "setup.json.tmp",
+            "viz_state.json",
+            "viz_state.json.tmp",
+            "bad_versions.json",
+            "pending_update.json",
+        ] {
+            let _ = fs::remove_file(persist_dir.join(file));
+        }
+        let _ = fs::remove_dir_all(persist_dir.join("homekit"));
+
+        let mgr = Arc::clone(self);
+        tokio::spawn(async move {
+            // Let HTTP 202 Accepted flush to the browser before dropping the current Wi-Fi link.
+            tokio::time::sleep(Duration::from_millis(350)).await;
+            let wifi = Arc::clone(&mgr.wifi);
+            if let Ok(Err(err)) = tokio::task::spawn_blocking(move || wifi.forget_wifi()).await {
+                eprintln!("Warning: forget_wifi returned error during factory reset: {}", err);
+            }
+            eprintln!("Factory reset complete; returning to setup AP mode");
+            mgr.enter_setup_ap(None).await;
+        });
+
+        ap_ssid
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio::AudioPlayer;
+    use crate::controller::VizState;
+    use crate::matrix::spawn_matrix_thread;
+    use crate::wifi::MockWifiBackend;
+
+    #[tokio::test]
+    async fn factory_reset_forgets_wifi_clears_persist_and_reenters_setup_ap() {
+        let tmp = std::env::temp_dir().join(format!("ph-reset-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("homekit")).unwrap();
+        fs::write(tmp.join("homekit/pairing.json"), "{}").unwrap();
+        fs::write(tmp.join("setup.json"), r#"{"provisioned":true,"ssid":"HomeWiFi"}"#).unwrap();
+
+        let identifying = Arc::new(AtomicBool::new(false));
+        let audio = AudioPlayer::new(0.8, tmp.clone(), "true".into(), "true".into());
+        let (matrix, join) = spawn_matrix_thread(
+            true,
+            false,
+            37.563,
+            -122.3255,
+            10,
+            audio.clone(),
+            Arc::clone(&identifying),
+        )
+        .unwrap();
+
+        let ctrl = Arc::new(VizController::new(
+            VizState {
+                visualization: 2,
+                on: true,
+                volume: 0.9,
+            },
+            identifying,
+            matrix.clone(),
+            audio,
+            &tmp,
+        ));
+
+        let wifi = Arc::new(MockWifiBackend::new(
+            "a1b2".into(),
+            "secret".into(),
+            "192.168.1.50".into(),
+        ));
+        wifi.connect("HomeWiFi", "secret", Duration::from_secs(5))
+            .unwrap();
+        assert!(wifi.current_client_connection().is_some());
+
+        let prov = ProvisioningManager::new(wifi.clone(), matrix, &tmp, 80, true);
+        let ap_ssid = prov.factory_reset(tmp.clone(), Arc::clone(&ctrl));
+        assert_eq!(ap_ssid, "pixelheart_a1b2");
+
+        // Controller resets immediately to defaults
+        assert_eq!(ctrl.get_state(), VizState::default());
+        assert!(!tmp.join("setup.json").exists());
+        assert!(!tmp.join("homekit").exists());
+
+        // Wait for async forget_wifi + enter_setup_ap
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert!(wifi.current_client_connection().is_none());
+        match prov.status().mode {
+            DeviceMode::SetupAp { ap_ssid, .. } => assert_eq!(ap_ssid, "pixelheart_a1b2"),
+            other => panic!("expected SetupAp after factory reset, got {:?}", other),
+        }
+
+        ctrl.shutdown();
+        let _ = join.join();
+        let _ = fs::remove_dir_all(&tmp);
     }
 }
