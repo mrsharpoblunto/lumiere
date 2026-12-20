@@ -120,9 +120,14 @@ mod pi_matrix {
             // In `led-matrix-c.cc`, `if (rt_opts->drop_privileges)` skips `0` and leaves
             // the C++ default (`1`), causing the library to drop root to `daemon` before
             // PixelHeart can drop privileges to `pi`.
+            // `daemon` MUST be `0` (not `-1`!): in `led-matrix.cc:641`, `daemon < 0`
+            // sets `allow_daemon = false` which prevents `SetGPIO()` from starting the
+            // refresh thread (`updater_ == NULL`), causing `SwapOnVSync()` to SIGSEGV.
+            // `drop_privileges` MUST be `-1` so `led-matrix-c.cc`'s `if (rt_opts->drop_privileges)`
+            // copies `-1` and skips dropping root to `daemon`.
             let raw_rt = rpi_led_matrix_sys::CLedRuntimeOptions {
                 gpio_slowdown: 3,
-                daemon: -1,
+                daemon: 0,
                 drop_privileges: -1,
                 do_gpio_init: true,
             };
