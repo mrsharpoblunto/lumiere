@@ -1,6 +1,8 @@
 mod audio;
 mod config;
 mod controller;
+#[cfg(feature = "esp-ota")]
+mod esp_ota;
 mod homekit;
 mod matrix;
 mod privileges;
@@ -16,7 +18,7 @@ use axum_server::Handle;
 use config::AppConfig;
 use controller::VizController;
 use matrix::spawn_matrix_thread;
-use provisioning::ProvisioningManager;
+use provisioning::{DeviceMode, ProvisioningManager};
 use std::net::{SocketAddr, TcpListener};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -55,7 +57,7 @@ fn main() {
             }
             "sign" => {
                 let Some(file) = args.get(2) else {
-                    eprintln!("Usage: pixelheart sign <tarball>");
+                    eprintln!("Usage: pixelheart sign <tarball-or-firmware-bin>");
                     std::process::exit(2);
                 };
                 if let Err(err) = updater::cmd_sign(Path::new(file)) {
@@ -218,12 +220,41 @@ async fn run_server() {
         });
     }
 
-    // Commit any pending auto-update once the server has stayed healthy for 30 seconds.
+    // Commit any pending auto-update once the server has stayed healthy for 30 seconds
+    // (marks ESP OTA slot valid via `esp_ota_mark_app_valid_cancel_rollback` when built
+    // with `--features esp-ota`, or clears Linux `pending_update.json` otherwise).
+    let update_in_progress = Arc::new(AtomicBool::new(false));
     {
         let commit_cfg = cfg.clone();
+        let prov = Arc::clone(&provisioning);
+        let upd_flag = Arc::clone(&update_in_progress);
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(30)).await;
             updater::commit_healthy_boot(&commit_cfg);
+
+            // Periodic in-process OTA polling (enabled by default under `--features esp-ota`
+            // where there is no systemd timer, or whenever PIXELHEART_UPDATE_INTERVAL_SECS > 0).
+            if commit_cfg.update_interval_secs > 0 {
+                let interval = Duration::from_secs(commit_cfg.update_interval_secs);
+                loop {
+                    let online = matches!(
+                        prov.status().mode,
+                        DeviceMode::ConnectedQr { .. } | DeviceMode::Running { .. }
+                    );
+                    if online && !upd_flag.swap(true, Ordering::SeqCst) {
+                        let check_cfg = commit_cfg.clone();
+                        let flag_clone = Arc::clone(&upd_flag);
+                        let _ = tokio::task::spawn_blocking(move || {
+                            if let Err(err) = updater::cmd_check_update(&check_cfg, true) {
+                                eprintln!("Background OTA check failed: {}", err);
+                            }
+                            flag_clone.store(false, Ordering::SeqCst);
+                        })
+                        .await;
+                    }
+                    tokio::time::sleep(interval).await;
+                }
+            }
         });
     }
 
@@ -231,6 +262,8 @@ async fn run_server() {
     let app = build_router(AppState {
         controller: Arc::clone(&controller),
         provisioning: Arc::clone(&provisioning),
+        config: cfg.clone(),
+        update_in_progress: Arc::clone(&update_in_progress),
         client_dir: cfg.client_dir.clone(),
         production: cfg.production,
     });
