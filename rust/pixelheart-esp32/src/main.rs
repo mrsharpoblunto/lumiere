@@ -62,7 +62,10 @@ fn main() -> anyhow::Result<()> {
         match connect_sta(&mut wifi, &ssid, &pass) {
             Ok(ip) => {
                 info!("Connected to '{}' ({})", ssid, ip);
-                *state.mode.lock().unwrap() = DeviceMode::ConnectedQr { ssid, ip };
+                *state.mode.lock().unwrap() = DeviceMode::Running {
+                    ssid: Some(ssid),
+                    ip: Some(ip),
+                };
             }
             Err(err) => {
                 warn!("Saved Wi-Fi failed ({}); entering Setup AP", err);
@@ -111,7 +114,10 @@ fn main() -> anyhow::Result<()> {
                     Ok(ip) => {
                         state.save_wifi_credentials(&ssid, &password);
                         info!("Connected to '{}' ({})", ssid, ip);
-                        *state.mode.lock().unwrap() = DeviceMode::ConnectedQr { ssid, ip };
+                        *state.mode.lock().unwrap() = DeviceMode::Running {
+                            ssid: Some(ssid),
+                            ip: Some(ip),
+                        };
                     }
                     Err(err) => {
                         warn!("Wi-Fi connect to '{}' failed: {}", ssid, err);

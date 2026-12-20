@@ -7,6 +7,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
 
+/// Index of the built-in "Connect" Web UI QR code visualization (follows the 4 core scenes).
+pub const CONNECT_VIZ_INDEX: usize = 4;
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VizState {
     pub visualization: usize,
@@ -17,8 +20,8 @@ pub struct VizState {
 impl Default for VizState {
     fn default() -> Self {
         Self {
-            visualization: 0,
-            on: false,
+            visualization: CONNECT_VIZ_INDEX,
+            on: true,
             volume: 0.5,
         }
     }

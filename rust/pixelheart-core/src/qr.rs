@@ -16,7 +16,7 @@ pub enum QrBadge {
 }
 
 /// Renders a scannable QR code on the left half of a 64x32 backbuffer plus
-/// a status icon badge on the right half.
+/// a status icon badge and crisp 5px pixel label ("SETUP" or "CONNECT") on the right half.
 pub fn render_qr_screen(
     bb: &mut Backbuffer,
     payload: &str,
@@ -64,11 +64,17 @@ pub fn render_qr_screen(
         }
     }
 
-    let icon_cx = origin_x + box_size + (w.saturating_sub(origin_x + box_size)) / 2;
-    let icon_cy = h / 2;
+    let right_start = origin_x + box_size;
+    let icon_cx = right_start + (w.saturating_sub(right_start)) / 2;
     match badge {
-        QrBadge::SetupWifi => draw_wifi_icon(bb, icon_cx as i32, icon_cy as i32, tick),
-        QrBadge::ConnectedHeart => draw_heart_icon(bb, icon_cx as i32, icon_cy as i32, tick),
+        QrBadge::SetupWifi => {
+            draw_wifi_icon(bb, icon_cx as i32, 11, tick);
+            draw_pixel_text_centered(bb, "SETUP", right_start, w, 20, (110, 205, 255));
+        }
+        QrBadge::ConnectedHeart => {
+            draw_heart_icon(bb, icon_cx as i32, 11, tick);
+            draw_pixel_text_centered(bb, "CONNECT", right_start, w, 20, (210, 210, 210));
+        }
     }
 
     Ok(())
@@ -83,20 +89,84 @@ pub fn render_connect_screen(bb: &mut Backbuffer, url: &str, tick: u64) {
     }
 }
 
-/// Renders an animated connecting screen while joining the user's Wi-Fi network.
+/// Renders an animated "STARTING" screen while booting, reconnecting, or joining Wi-Fi.
 pub fn render_connecting_screen(bb: &mut Backbuffer, tick: u64) {
     bb.clear();
-    let cx = (bb.width() / 2) as i32;
-    let cy = (bb.height() / 2) as i32;
-    draw_heart_icon(bb, cx, cy - 4, tick);
+    let w = bb.width();
+    let cx = (w / 2) as i32;
+    draw_heart_icon(bb, cx, 9, tick);
+    draw_pixel_text_centered(bb, "STARTING", 0, w, 17, (215, 215, 215));
 
     let active = ((tick / 10) % 3) as i32;
     for i in 0..3 {
         let brightness = if i == active { 220 } else { 55 };
         let dx = cx + (i - 1) * 5;
-        let dy = cy + 8;
+        let dy = 25;
         bb.fg_u8(brightness, brightness, brightness, 255)
             .fill((dx - 1) as f32, dy as f32, dx as f32, (dy + 1) as f32);
+    }
+}
+
+/// Proportional 5px-tall bitmap glyph lookup for crisp 64x32 LED matrix labels.
+fn glyph_rows(ch: char) -> Option<&'static [&'static str; 5]> {
+    match ch.to_ascii_uppercase() {
+        'A' => Some(&[".#.", "#.#", "###", "#.#", "#.#"]),
+        'C' => Some(&[".##", "#..", "#..", "#..", ".##"]),
+        'D' => Some(&["##.", "#.#", "#.#", "#.#", "##."]),
+        'E' => Some(&["###", "#..", "##.", "#..", "###"]),
+        'G' => Some(&[".##", "#..", "#.#", "#.#", ".##"]),
+        'I' => Some(&["#", "#", "#", "#", "#"]),
+        'N' => Some(&["#..#", "##.#", "#.##", "#..#", "#..#"]),
+        'O' => Some(&[".#.", "#.#", "#.#", "#.#", ".#."]),
+        'P' => Some(&["###", "#.#", "###", "#..", "#.."]),
+        'R' => Some(&["##.", "#.#", "##.", "#.#", "#.#"]),
+        'S' => Some(&[".##", "#..", ".#.", "..#", "##."]),
+        'T' => Some(&["###", ".#.", ".#.", ".#.", ".#."]),
+        'U' => Some(&["#.#", "#.#", "#.#", "#.#", "###"]),
+        _ => None,
+    }
+}
+
+pub fn measure_pixel_text(text: &str) -> usize {
+    let mut width = 0usize;
+    let mut first = true;
+    for ch in text.chars() {
+        if let Some(rows) = glyph_rows(ch) {
+            if !first {
+                width += 1;
+            }
+            width += rows[0].len();
+            first = false;
+        }
+    }
+    width
+}
+
+fn draw_pixel_text_centered(
+    bb: &mut Backbuffer,
+    text: &str,
+    x_min: usize,
+    x_max: usize,
+    y_top: usize,
+    color: (u8, u8, u8),
+) {
+    let text_w = measure_pixel_text(text);
+    let avail = x_max.saturating_sub(x_min);
+    let mut x = x_min + avail.saturating_sub(text_w) / 2;
+
+    bb.fg_u8(color.0, color.1, color.2, 255);
+    for ch in text.chars() {
+        let Some(rows) = glyph_rows(ch) else {
+            continue;
+        };
+        for (row_i, row) in rows.iter().enumerate() {
+            for (col_i, byte) in row.bytes().enumerate() {
+                if byte == b'#' {
+                    bb.set_pixel_i(x + col_i, y_top + row_i);
+                }
+            }
+        }
+        x += rows[0].len() + 1;
     }
 }
 
@@ -106,16 +176,16 @@ fn draw_wifi_icon(bb: &mut Backbuffer, cx: i32, cy: i32, tick: u64) {
     let c_dim = (22u8, 55u8, 80u8);
 
     bb.fg_u8(c_on.0, c_on.1, c_on.2, 255)
-        .fill((cx - 1) as f32, (cy + 5) as f32, cx as f32, (cy + 6) as f32);
+        .fill((cx - 1) as f32, (cy + 3) as f32, cx as f32, (cy + 4) as f32);
 
-    let radii = [(4.0_f32, 1u64), (7.5_f32, 2u64), (11.0_f32, 3u64)];
+    let radii = [(3.8_f32, 1u64), (6.8_f32, 2u64), (9.8_f32, 3u64)];
     for (r, min_phase) in radii {
         let col = if phase >= min_phase { c_on } else { c_dim };
         bb.fg_u8(col.0, col.1, col.2, 255);
         for deg in -45i32..=45i32 {
             let rad = (deg as f32).to_radians();
             let px = (cx as f32 + rad.sin() * r).round();
-            let py = ((cy + 5) as f32 - rad.cos() * r).round();
+            let py = ((cy + 3) as f32 - rad.cos() * r).round();
             bb.set_pixel(px, py);
         }
     }
@@ -155,7 +225,18 @@ mod tests {
     use crate::{MATRIX_HEIGHT, MATRIX_WIDTH};
 
     #[test]
-    fn renders_setup_and_lan_ip_qr_codes_on_64x32() {
+    fn pixel_labels_fit_in_right_panel_width() {
+        assert_eq!(measure_pixel_text("CONNECT"), 29);
+        assert_eq!(measure_pixel_text("STARTING"), 30);
+        assert_eq!(measure_pixel_text("SETUP"), 19);
+        // Right half beside a 31px QR box is 32px wide (x=32..64).
+        assert!(measure_pixel_text("CONNECT") <= 32);
+        assert!(measure_pixel_text("STARTING") <= 32);
+        assert!(measure_pixel_text("SETUP") <= 32);
+    }
+
+    #[test]
+    fn renders_setup_connect_and_starting_screens_on_64x32() {
         let mut bb = Backbuffer::new(MATRIX_WIDTH, MATRIX_HEIGHT);
         render_qr_screen(&mut bb, "http://10.42.0.1", QrBadge::SetupWifi, 0).unwrap();
         assert!(bb.rgb_buffer().iter().any(|&b| b > 0));
