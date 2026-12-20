@@ -1,0 +1,53 @@
+name: Build ESP32-S3 firmware
+
+on:
+  pull_request:
+    paths:
+      - 'rust/pixelheart-core/**'
+      - 'rust/pixelheart-esp32/**'
+      - 'esp32/**'
+      - '.github/workflows/esp32.yml'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+
+jobs:
+  build-esp32s3:
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf-rust:esp32s3_latest
+      options: --user root
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build ESP32-S3 firmware and verify OTA/factory images
+        shell: bash
+        env:
+          PIXELHEART_VERSION: "0.0.0-ci"
+          RUSTUP_HOME: /home/esp/.rustup
+          CARGO_HOME: /home/esp/.cargo
+        run: |
+          set -euo pipefail
+          if [ -f /home/esp/export-esp.sh ]; then
+            . /home/esp/export-esp.sh
+          fi
+          export PATH="/home/esp/.cargo/bin:$PATH"
+
+          cd rust/pixelheart-esp32
+          cargo build --release
+
+          if ! command -v espflash >/dev/null 2>&1; then
+            cargo install espflash --locked
+          fi
+
+          mkdir -p out
+          espflash save-image --chip esp32s3 \
+            target/xtensa-esp32s3-espidf/release/pixelheart-esp32 \
+            out/pixelheart-esp32s3-ota.bin
+
+          espflash save-image --chip esp32s3 --merge --flash-size 8mb \
+            --partition-table partitions.csv \
+            target/xtensa-esp32s3-espidf/release/pixelheart-esp32 \
+            out/pixelheart-esp32s3-factory.bin
+
+          ls -lh out/

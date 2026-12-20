@@ -1,0 +1,25 @@
+# PixelHeart ESP32-S3 ESP-IDF defaults for A/B OTA + HTTPS + HTTP control UI
+
+# Automatic bootloader rollback if newly flashed slot fails to call
+# `esp_ota_mark_app_valid_cancel_rollback()` before reboot / watchdog reset.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# Enable dual OTA partition support at ESP-IDF build time (our custom 3 MB + 3 MB
+# partitions.csv is applied via `espflash --partition-table partitions.csv`).
+CONFIG_PARTITION_TABLE_TWO_OTA=y
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+
+# Mozilla root CA bundle for HTTPS requests to https://releases.pixelheart.io
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
+
+# Generous stack & HTTP server limits for JSON API + embedded web UI + TLS OTA
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
+CONFIG_PTHREAD_TASK_STACK_SIZE_DEFAULT=8192
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
+CONFIG_HTTPD_MAX_URI_LEN=512
+
+# Task watchdog protects against hangs during pending-verify boot
+CONFIG_ESP_TASK_WDT_EN=y
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=30

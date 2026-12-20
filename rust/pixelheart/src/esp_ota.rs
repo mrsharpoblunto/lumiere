@@ -139,7 +139,7 @@ mod platform {
     use super::{OtaSlotBackend, OtaSlotStatus};
     use crate::config::AppConfig;
     use esp_idf_svc::hal::reset;
-    use esp_idf_svc::ota::{EspOta, FirmwareState};
+    use esp_idf_svc::ota::{EspOta, SlotState};
     use std::sync::Mutex;
 
     /// Guards `EspOta::new()`, which is a singleton in `esp-idf-svc`.
@@ -200,8 +200,8 @@ mod platform {
                 .map_err(|_| "OTA mutex poisoned".to_string())?;
             let mut ota =
                 EspOta::new().map_err(|e| format!("EspOta::new failed: {:?}", e))?;
-            ota.mark_running_slot_invalid_and_reboot()
-                .map_err(|e| format!("mark_running_slot_invalid_and_reboot failed: {:?}", e))
+            let err = ota.mark_running_slot_invalid_and_reboot();
+            Err(format!("mark_running_slot_invalid_and_reboot failed: {:?}", err))
         }
 
         fn reboot(&mut self) -> Result<(), String> {
@@ -221,13 +221,18 @@ mod platform {
                     let slot = ota.get_running_slot().ok();
                     let active_slot = slot
                         .as_ref()
-                        .map(|s| s.label.clone())
+                        .map(|s| s.label.as_str().to_string())
                         .unwrap_or_else(|| "ota_0".into());
                     let pending_verify = slot
                         .as_ref()
-                        .map(|s| matches!(s.state, FirmwareState::PendingVerify | FirmwareState::New))
+                        .map(|s| matches!(s.state, SlotState::Unverified))
                         .unwrap_or(false);
-                    let rollback_available = ota.get_last_invalid_slot().is_ok() || pending_verify;
+                    let rollback_available = ota
+                        .get_last_invalid_slot()
+                        .ok()
+                        .flatten()
+                        .is_some()
+                        || pending_verify;
                     OtaSlotStatus {
                         active_slot,
                         pending_verify,

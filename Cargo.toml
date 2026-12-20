@@ -5,6 +5,9 @@ members = [
     "rust/pixelheart-wasm",
     "rust/pixelheart",
 ]
+exclude = [
+    "rust/pixelheart-esp32",
+]
 
 [profile.release]
 opt-level = 3

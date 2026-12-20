@@ -1,0 +1,50 @@
+[package]
+name = "pixelheart-esp32"
+version = "1.0.0"
+edition = "2021"
+
+# Separate workspace so host builds (`cargo test --workspace` on macOS/Linux/Pi)
+# don't require the Espressif Xtensa toolchain.
+[workspace]
+
+[[bin]]
+name = "pixelheart-esp32"
+harness = false
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+
+[profile.dev]
+debug = true
+opt-level = "z"
+
+[features]
+default = ["std", "esp-idf-svc/native"]
+pio = ["esp-idf-svc/pio"]
+std = ["alloc", "esp-idf-svc/binstart", "esp-idf-svc/std"]
+alloc = ["esp-idf-svc/alloc"]
+nightly = ["esp-idf-svc/nightly"]
+experimental = ["esp-idf-svc/experimental"]
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+ed25519-dalek = { version = "2", default-features = false }
+embedded-svc = { version = "0.28", default-features = false, features = ["std"] }
+esp-idf-svc = { version = "0.51", default-features = false }
+hex = "0.4"
+log = { version = "0.4", default-features = false }
+pixelheart-core = { path = "../pixelheart-core" }
+qrcode = { version = "0.15", default-features = false, features = ["std"] }
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[build-dependencies]
+embuild = "0.33"
+
+[package.metadata.esp-idf-sys]
+esp_idf_sdkconfig_defaults = ["sdkconfig.defaults"]
