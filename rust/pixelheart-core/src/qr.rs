@@ -80,6 +80,25 @@ pub fn render_qr_screen(
     Ok(())
 }
 
+/// Builds a standard ZXing Wi-Fi join QR payload for an open (passwordless) setup AP,
+/// supported natively by iOS Camera (11+) and Android Camera (10+).
+pub fn wifi_join_qr_payload(ssid: &str) -> String {
+    let mut escaped = String::with_capacity(ssid.len());
+    for ch in ssid.chars() {
+        if matches!(ch, '\\' | ';' | ',' | ':' | '"') {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    format!("WIFI:T:nopass;S:{};;", escaped)
+}
+
+/// Renders the first-run Setup AP Wi-Fi join QR code + Wi-Fi arcs + "SETUP" label.
+pub fn render_setup_wifi_qr_screen(bb: &mut Backbuffer, ap_ssid: &str, tick: u64) -> Result<(), String> {
+    let payload = wifi_join_qr_payload(ap_ssid);
+    render_qr_screen(bb, &payload, QrBadge::SetupWifi, tick)
+}
+
 /// Renders the "Connect" visualization QR screen for `url`, falling back to
 /// `http://pixelheart.local` if `url` is empty or too long to fit on the 32px display.
 pub fn render_connect_screen(bb: &mut Backbuffer, url: &str, tick: u64) {
@@ -262,6 +281,22 @@ mod tests {
 
         let long_url = format!("http://{}.example.com", "a".repeat(120));
         render_connect_screen(&mut bb, &long_url, 10);
+        assert!(bb.rgb_buffer().iter().any(|&b| b > 0));
+    }
+
+    #[test]
+    fn setup_wifi_join_qr_formats_and_fits_on_64x32() {
+        assert_eq!(
+            wifi_join_qr_payload("pixelheart_a1b2"),
+            "WIFI:T:nopass;S:pixelheart_a1b2;;"
+        );
+        assert_eq!(
+            wifi_join_qr_payload("my;net:1"),
+            "WIFI:T:nopass;S:my\\;net\\:1;;"
+        );
+
+        let mut bb = Backbuffer::new(MATRIX_WIDTH, MATRIX_HEIGHT);
+        render_setup_wifi_qr_screen(&mut bb, "pixelheart_a1b2", 0).unwrap();
         assert!(bb.rgb_buffer().iter().any(|&b| b > 0));
     }
 }

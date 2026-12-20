@@ -1,5 +1,5 @@
 use crate::audio::AudioPlayer;
-use crate::qr::{render_connect_screen, render_connecting_screen, render_qr_screen, QrBadge};
+use crate::qr::{render_connect_screen, render_connecting_screen, render_setup_wifi_qr_screen};
 use crate::wifi::{detect_local_ipv4, format_http_url};
 use pixelheart_core::backbuffer::Backbuffer;
 use pixelheart_core::viz::{create_visualizations, FrameContext, Visualization};
@@ -359,13 +359,10 @@ impl RenderWorker {
 
     fn render_frame(&mut self, dt_ms: f64) {
         match &self.display_mode {
-            MatrixDisplayMode::SetupQr(url) => {
-                if let Err(err) = render_qr_screen(
-                    &mut self.backbuffer,
-                    url,
-                    QrBadge::SetupWifi,
-                    self.overlay_tick,
-                ) {
+            MatrixDisplayMode::SetupQr(ap_ssid) => {
+                if let Err(err) =
+                    render_setup_wifi_qr_screen(&mut self.backbuffer, ap_ssid, self.overlay_tick)
+                {
                     eprintln!("Setup QR render error: {}", err);
                 }
                 self.overlay_tick = self.overlay_tick.wrapping_add(1);
