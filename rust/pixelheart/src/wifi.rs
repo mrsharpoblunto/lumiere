@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
+use std::net::{IpAddr, UdpSocket};
 use std::process::Command;
 use std::sync::Mutex;
 use std::thread;
@@ -8,6 +9,26 @@ use std::time::{Duration, Instant};
 
 pub const AP_CONNECTION_NAME: &str = "pixelheart-ap";
 pub const AP_GATEWAY_IP: &str = "10.42.0.1";
+
+/// Detects the primary non-loopback LAN IPv4 address using the OS routing table
+/// (UDP `connect` performs a local route lookup without sending any packets).
+pub fn detect_local_ipv4() -> Option<String> {
+    let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
+    sock.connect("1.1.1.1:80").ok()?;
+    match sock.local_addr().ok()?.ip() {
+        IpAddr::V4(ip) if !ip.is_loopback() && !ip.is_unspecified() => Some(ip.to_string()),
+        _ => None,
+    }
+}
+
+/// Formats a local HTTP control URL for `host` and `port` (omitting `:80`).
+pub fn format_http_url(host: &str, port: u16) -> String {
+    if port == 80 {
+        format!("http://{}", host)
+    } else {
+        format!("http://{}:{}", host, port)
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WifiNetwork {

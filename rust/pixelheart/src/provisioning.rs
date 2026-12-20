@@ -1,6 +1,6 @@
 use crate::controller::{ChangeSource, VizController};
 use crate::matrix::{MatrixDisplayMode, MatrixHandle};
-use crate::wifi::{WifiBackend, WifiNetwork, AP_GATEWAY_IP};
+use crate::wifi::{detect_local_ipv4, format_http_url, WifiBackend, WifiNetwork, AP_GATEWAY_IP};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -85,7 +85,7 @@ impl ProvisioningManager {
         let initial_mode = if !enabled {
             DeviceMode::Running {
                 ssid: None,
-                ip: None,
+                ip: detect_local_ipv4(),
             }
         } else {
             DeviceMode::Booting
@@ -114,11 +114,7 @@ impl ProvisioningManager {
     }
 
     fn format_url(&self, ip: &str) -> String {
-        if self.http_port == 80 {
-            format!("http://{}", ip)
-        } else {
-            format!("http://{}:{}", ip, self.http_port)
-        }
+        format_http_url(ip, self.http_port)
     }
 
     fn load_persisted(&self) -> PersistedSetup {
@@ -141,9 +137,14 @@ impl ProvisioningManager {
     }
 
     pub fn status(&self) -> DeviceStatus {
-        let guard = self.inner.lock().unwrap();
+        let mut mode = self.inner.lock().unwrap().mode.clone();
+        if let DeviceMode::Running { ref mut ip, .. } = mode {
+            if ip.is_none() {
+                *ip = detect_local_ipv4();
+            }
+        }
         DeviceStatus {
-            mode: guard.mode.clone(),
+            mode,
             uid: self.uid.clone(),
             version: crate::config::APP_VERSION,
         }
@@ -259,6 +260,7 @@ impl ProvisioningManager {
             "Connected to Wi-Fi '{}' ({}); showing control QR for {}",
             ssid, ip, control_url
         );
+        self.matrix.set_connect_url(control_url.clone());
         self.matrix
             .set_display_mode(MatrixDisplayMode::ConnectedQr(control_url));
 
@@ -410,6 +412,7 @@ mod tests {
             37.563,
             -122.3255,
             10,
+            80,
             audio.clone(),
             Arc::clone(&identifying),
         )

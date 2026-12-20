@@ -3,10 +3,11 @@
 use crate::state::{DeviceMode, SharedState};
 use log::info;
 use pixelheart_core::backbuffer::Backbuffer;
-use pixelheart_core::helpers::Rgba;
+use pixelheart_core::qr::{
+    render_connect_screen, render_connecting_screen, render_qr_screen, QrBadge,
+};
 use pixelheart_core::viz::{create_visualizations, FrameContext};
 use pixelheart_core::{MATRIX_HEIGHT, MATRIX_WIDTH};
-use qrcode::{Color, EcLevel, QrCode};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -53,34 +54,30 @@ pub fn spawn_render_thread(state: Arc<SharedState>, mut output: Box<dyn PanelOut
                 match mode {
                     DeviceMode::SetupAp { ip, .. } => {
                         let url = format!("http://{}", ip);
-                        render_qr(&mut bb, &url, Rgba::new(76.0, 175.0, 80.0, 1.0));
+                        let _ = render_qr_screen(&mut bb, &url, QrBadge::SetupWifi, tick);
                         output.present(bb.rgb_buffer());
                     }
                     DeviceMode::ConnectedQr { ip, .. } => {
                         let url = format!("http://{}", ip);
-                        render_qr(&mut bb, &url, Rgba::new(66.0, 165.0, 245.0, 1.0));
+                        render_connect_screen(&mut bb, &url, tick);
                         output.present(bb.rgb_buffer());
                     }
                     DeviceMode::Connecting { .. } | DeviceMode::Booting => {
-                        bb.clear();
-                        let phase = ((tick / 6) % 4) as usize;
-                        for i in 0..4 {
-                            let c = if i == phase {
-                                Rgba::new(76.0, 175.0, 80.0, 1.0)
-                            } else {
-                                Rgba::new(40.0, 60.0, 40.0, 1.0)
-                            };
-                            let x0 = (18 + i * 8) as f32;
-                            bb.fg_color(c).fill(x0, 14.0, x0 + 3.0, 17.0);
-                        }
+                        render_connecting_screen(&mut bb, tick);
                         output.present(bb.rgb_buffer());
                     }
-                    DeviceMode::Running { .. } => {
+                    DeviceMode::Running { ip, .. } => {
                         let viz_state = *state.viz.lock().unwrap();
                         if !viz_state.on {
                             output.clear();
+                        } else if viz_state.visualization >= vizs.len() {
+                            let url = ip
+                                .as_deref()
+                                .map(|addr| format!("http://{}", addr))
+                                .unwrap_or_else(|| "http://pixelheart.local".into());
+                            render_connect_screen(&mut bb, &url, tick);
+                            output.present(bb.rgb_buffer());
                         } else {
-                            let idx = viz_state.visualization.min(vizs.len() - 1);
                             let unix_ms = SystemTime::now()
                                 .duration_since(UNIX_EPOCH)
                                 .map(|d| d.as_secs_f64() * 1000.0)
@@ -92,7 +89,7 @@ pub fn spawn_render_thread(state: Arc<SharedState>, mut output: Box<dyn PanelOut
                                 latitude: DEFAULT_LAT,
                                 longitude: DEFAULT_LON,
                             };
-                            vizs[idx].run(&mut bb, &ctx);
+                            vizs[viz_state.visualization].run(&mut bb, &ctx);
                             output.present(bb.rgb_buffer());
                         }
                     }
@@ -104,28 +101,4 @@ pub fn spawn_render_thread(state: Arc<SharedState>, mut output: Box<dyn PanelOut
                 }
             }
         });
-}
-
-fn render_qr(bb: &mut Backbuffer, url: &str, accent: Rgba) {
-    bb.clear();
-    let Ok(code) = QrCode::with_error_correction_level(url.as_bytes(), EcLevel::L) else {
-        return;
-    };
-    let dim = code.width();
-    let ox = ((MATRIX_WIDTH.saturating_sub(dim + 2)) / 2) as f32;
-    let oy = ((MATRIX_HEIGHT.saturating_sub(dim + 2)) / 2) as f32;
-    bb.fg_color(Rgba::new(255.0, 255.0, 255.0, 1.0))
-        .fill(ox, oy, ox + (dim + 1) as f32, oy + (dim + 1) as f32);
-
-    bb.fg_color(Rgba::new(0.0, 0.0, 0.0, 1.0));
-    for y in 0..dim {
-        for x in 0..dim {
-            if code[(x, y)] == Color::Dark {
-                bb.set_pixel(ox + 1.0 + x as f32, oy + 1.0 + y as f32);
-            }
-        }
-    }
-
-    // Small status indicator bar on left margin
-    bb.fg_color(accent).fill(2.0, 10.0, 4.0, 21.0);
 }

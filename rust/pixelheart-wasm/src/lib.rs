@@ -1,4 +1,5 @@
 use pixelheart_core::backbuffer::Backbuffer;
+use pixelheart_core::qr::render_connect_screen;
 use pixelheart_core::viz::{
     create_visualizations, DebugParamKind, FrameContext, Visualization,
 };
@@ -106,5 +107,37 @@ impl WasmVisualization {
         let queued = self.viz.run(&mut self.backbuffer, &ctx);
         self.backbuffer.write_rgba(rgba_out);
         queued.map(|s| s.to_string())
+    }
+}
+
+/// Renders the "Connect" Web UI QR code visualization (used only by non-www device control UIs).
+#[wasm_bindgen]
+pub struct WasmConnectVisualization {
+    url: String,
+    backbuffer: Backbuffer,
+    elapsed_ms: f64,
+}
+
+#[wasm_bindgen]
+impl WasmConnectVisualization {
+    #[wasm_bindgen(constructor)]
+    pub fn new(url: &str, width: usize, height: usize) -> Self {
+        Self {
+            url: url.to_string(),
+            backbuffer: Backbuffer::new(width, height),
+            elapsed_ms: 0.0,
+        }
+    }
+
+    pub fn set_url(&mut self, url: &str) {
+        self.url = url.to_string();
+    }
+
+    pub fn tick(&mut self, dt_ms: f64, rgba_out: &mut [u8]) {
+        self.elapsed_ms += dt_ms.clamp(0.0, 250.0);
+        // Match the 30 FPS tick cadence of the native LED matrix loop.
+        let tick = (self.elapsed_ms / (1000.0 / 30.0)) as u64;
+        render_connect_screen(&mut self.backbuffer, &self.url, tick);
+        self.backbuffer.write_rgba(rgba_out);
     }
 }

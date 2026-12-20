@@ -136,7 +136,8 @@ pub fn start_http_server(state: Arc<SharedState>) -> anyhow::Result<EspHttpServe
             st.dismiss_connected_qr();
             let new_state = {
                 let mut g = st.viz.lock().unwrap();
-                g.visualization = body.visualization.min(3);
+                // Indices 0..=3 are pixelheart-core scenes; index 4 is the "Connect" QR view.
+                g.visualization = body.visualization.min(4);
                 *g
             };
             st.save_viz_state(new_state);
