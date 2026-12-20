@@ -141,7 +141,7 @@ impl SharedState {
     }
 
     pub fn save_viz_state(&self, state: VizState) {
-        let mut nvs = self.nvs.lock().unwrap();
+        let nvs = self.nvs.lock().unwrap();
         let _ = nvs.set_u8("viz_idx", state.visualization as u8);
         let _ = nvs.set_u8("viz_on", u8::from(state.on));
         let _ = nvs.set_u8("viz_vol", (state.volume.clamp(0.0, 1.0) * 100.0).round() as u8);

@@ -70,8 +70,8 @@ pub fn spawn_render_thread(state: Arc<SharedState>, mut output: Box<dyn PanelOut
                             } else {
                                 Rgba::new(40.0, 60.0, 40.0, 1.0)
                             };
-                            bb.fg_color(c)
-                                .fill_rect((18 + i * 8) as f32, 14.0, 4.0, 4.0);
+                            let x0 = (18 + i * 8) as f32;
+                            bb.fg_color(c).fill(x0, 14.0, x0 + 3.0, 17.0);
                         }
                         output.present(bb.rgb_buffer());
                     }
@@ -115,7 +115,7 @@ fn render_qr(bb: &mut Backbuffer, url: &str, accent: Rgba) {
     let ox = ((MATRIX_WIDTH.saturating_sub(dim + 2)) / 2) as f32;
     let oy = ((MATRIX_HEIGHT.saturating_sub(dim + 2)) / 2) as f32;
     bb.fg_color(Rgba::new(255.0, 255.0, 255.0, 1.0))
-        .fill_rect(ox, oy, (dim + 2) as f32, (dim + 2) as f32);
+        .fill(ox, oy, ox + (dim + 1) as f32, oy + (dim + 1) as f32);
 
     bb.fg_color(Rgba::new(0.0, 0.0, 0.0, 1.0));
     for y in 0..dim {
@@ -127,5 +127,5 @@ fn render_qr(bb: &mut Backbuffer, url: &str, accent: Rgba) {
     }
 
     // Small status indicator bar on left margin
-    bb.fg_color(accent).fill_rect(2.0, 10.0, 3.0, 12.0);
+    bb.fg_color(accent).fill(2.0, 10.0, 4.0, 21.0);
 }
