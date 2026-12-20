@@ -71,6 +71,13 @@ pub struct UpdateStatus {
     pub ota_slot: crate::esp_ota::OtaSlotStatus,
 }
 
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct UpdateCheckResult {
+    pub current_version: String,
+    pub latest_version: String,
+    pub update_available: bool,
+}
+
 pub fn current_target_triple() -> &'static str {
     #[cfg(all(target_os = "espidf", target_arch = "xtensa"))]
     {
@@ -239,6 +246,48 @@ pub fn commit_healthy_boot(cfg: &AppConfig) {
         let _ = fs::remove_file(&pending_path);
         prune_old_releases(&cfg.install_dir);
     }
+}
+
+fn evaluate_manifest(
+    current_ver_str: &str,
+    manifest: &ReleaseManifest,
+    target: &str,
+    bad: &BadVersions,
+) -> Result<UpdateCheckResult, String> {
+    let current_ver = Version::parse(current_ver_str.trim_start_matches('v'))
+        .map_err(|e| format!("invalid current semver '{}': {}", current_ver_str, e))?;
+    let latest_ver = Version::parse(manifest.version.trim_start_matches('v'))
+        .map_err(|e| format!("invalid manifest version '{}': {}", manifest.version, e))?;
+
+    let update_available = latest_ver > current_ver
+        && !bad.versions.contains(&manifest.version)
+        && manifest.artifacts.contains_key(target);
+
+    Ok(UpdateCheckResult {
+        current_version: current_ver.to_string(),
+        latest_version: latest_ver.to_string(),
+        update_available,
+    })
+}
+
+/// Fetches `manifest_url` and checks whether a newer release artifact is available for this target,
+/// without downloading or installing it.
+pub fn check_available_update(cfg: &AppConfig) -> Result<UpdateCheckResult, String> {
+    let mut resp = ureq::get(&cfg.update_manifest_url)
+        .call()
+        .map_err(|e| format!("failed to fetch manifest {}: {}", cfg.update_manifest_url, e))?;
+    let manifest: ReleaseManifest = resp
+        .body_mut()
+        .read_json()
+        .map_err(|e| format!("failed to parse manifest JSON: {}", e))?;
+
+    let bad = load_bad_versions(&cfg.persist_dir);
+    let target = cfg
+        .update_target
+        .as_deref()
+        .unwrap_or(current_target_triple());
+
+    evaluate_manifest(APP_VERSION, &manifest, target, &bad)
 }
 
 /// Checks `manifest_url`, downloads + verifies any newer release, installs it via the
@@ -641,5 +690,46 @@ mod tests {
         assert!(!persist_dir.join("pending_update.json").exists());
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn evaluate_manifest_detects_available_up_to_date_and_bad_versions() {
+        let mut artifacts = BTreeMap::new();
+        artifacts.insert(
+            "aarch64-unknown-linux-gnu".into(),
+            ArtifactEntry {
+                url: "https://releases.pixelheart.io/v1.2.0/pi.tar.gz".into(),
+                sha256: "deadbeef".into(),
+                ed25519_sig: None,
+            },
+        );
+        let manifest = ReleaseManifest {
+            version: "1.2.0".into(),
+            artifacts,
+        };
+        let empty_bad = BadVersions::default();
+
+        // Newer version available for matching target
+        let res = evaluate_manifest("1.1.0", &manifest, "aarch64-unknown-linux-gnu", &empty_bad)
+            .unwrap();
+        assert!(res.update_available);
+        assert_eq!(res.current_version, "1.1.0");
+        assert_eq!(res.latest_version, "1.2.0");
+
+        // Already up to date
+        let res = evaluate_manifest("1.2.0", &manifest, "aarch64-unknown-linux-gnu", &empty_bad)
+            .unwrap();
+        assert!(!res.update_available);
+
+        // Missing artifact for target
+        let res = evaluate_manifest("1.1.0", &manifest, "armv7-unknown-linux-gnueabihf", &empty_bad)
+            .unwrap();
+        assert!(!res.update_available);
+
+        // Previously failed version skipped
+        let mut bad = BadVersions::default();
+        bad.versions.insert("1.2.0".into());
+        let res = evaluate_manifest("1.1.0", &manifest, "aarch64-unknown-linux-gnu", &bad).unwrap();
+        assert!(!res.update_available);
     }
 }
