@@ -185,8 +185,60 @@ jobs:
           name: release-armv7
           path: out-armv7
 
+  build-esp32s3:
+    needs: [meta]
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf-rust:esp32s3_latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build ESP32-S3 firmware and generate OTA + factory images
+        shell: bash
+        env:
+          PIXELHEART_VERSION: ${{ needs.meta.outputs.version }}
+          PIXELHEART_RELEASE_PUBKEY: ${{ vars.PIXELHEART_RELEASE_PUBKEY }}
+        run: |
+          set -euo pipefail
+          if [ -f /home/esp/export-esp.sh ]; then
+            . /home/esp/export-esp.sh
+          elif [ -f "$HOME/export-esp.sh" ]; then
+            . "$HOME/export-esp.sh"
+          fi
+          export PATH="/home/esp/.cargo/bin:$HOME/.cargo/bin:$PATH"
+
+          VERSION="${{ needs.meta.outputs.version }}"
+          OTA_BIN="pixelheart-${VERSION}-esp32s3-ota.bin"
+          FACTORY_BIN="pixelheart-${VERSION}-esp32s3-factory.bin"
+
+          cd rust/pixelheart-esp32
+          cargo build --release
+
+          if ! command -v espflash >/dev/null 2>&1; then
+            cargo install espflash --locked
+          fi
+
+          mkdir -p ../../out-esp32s3
+          espflash save-image --chip esp32s3 \
+            target/xtensa-esp32s3-espidf/release/pixelheart-esp32 \
+            "../../out-esp32s3/${OTA_BIN}"
+
+          espflash save-image --chip esp32s3 --merge --flash-size 8mb \
+            --partition-table partitions.csv \
+            target/xtensa-esp32s3-espidf/release/pixelheart-esp32 \
+            "../../out-esp32s3/${FACTORY_BIN}"
+
+          ls -lh ../../out-esp32s3/
+
+      - name: Upload ESP32-S3 release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-esp32s3
+          path: out-esp32s3
+
   publish:
-    needs: [meta, build-arm64, build-armv7]
+    needs: [meta, build-arm64, build-armv7, build-esp32s3]
     runs-on: ubuntu-24.04-arm
     steps:
       - name: Checkout
@@ -216,27 +268,36 @@ jobs:
 
           ARM64_TARBALL="pixelheart-${VERSION}-aarch64-linux.tar.gz"
           ARMV7_TARBALL="pixelheart-${VERSION}-armv7-linux.tar.gz"
+          ESP32_OTA_BIN="pixelheart-${VERSION}-esp32s3-ota.bin"
+          ESP32_FACTORY_BIN="pixelheart-${VERSION}-esp32s3-factory.bin"
           cp "release-artifacts/release-arm64/${ARM64_TARBALL}" "./${ARM64_TARBALL}"
           cp "release-artifacts/release-armv7/${ARMV7_TARBALL}" "./${ARMV7_TARBALL}"
+          cp "release-artifacts/release-esp32s3/${ESP32_OTA_BIN}" "./${ESP32_OTA_BIN}"
+          cp "release-artifacts/release-esp32s3/${ESP32_FACTORY_BIN}" "./${ESP32_FACTORY_BIN}"
 
           ARM64_SHA=$(sha256sum "$ARM64_TARBALL" | awk '{print $1}')
           ARMV7_SHA=$(sha256sum "$ARMV7_TARBALL" | awk '{print $1}')
+          ESP32_SHA=$(sha256sum "$ESP32_OTA_BIN" | awk '{print $1}')
           ARM64_SIG=""
           ARMV7_SIG=""
+          ESP32_SIG=""
 
           if [ -n "${PIXELHEART_SIGNING_KEY:-}" ]; then
             ARM64_SIG=$("$SIGNER" sign "$ARM64_TARBALL" | jq -r '.ed25519_sig')
             ARMV7_SIG=$("$SIGNER" sign "$ARMV7_TARBALL" | jq -r '.ed25519_sig')
+            ESP32_SIG=$("$SIGNER" sign "$ESP32_OTA_BIN" | jq -r '.ed25519_sig')
           fi
 
           if [ -n "${R2_PUBLIC_URL:-}" ]; then
             BASE_URL="${R2_PUBLIC_URL%/}"
             ARM64_URL="${BASE_URL}/releases/${TAG}/${ARM64_TARBALL}"
             ARMV7_URL="${BASE_URL}/releases/${TAG}/${ARMV7_TARBALL}"
+            ESP32_URL="${BASE_URL}/releases/${TAG}/${ESP32_OTA_BIN}"
           else
             BASE_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}"
             ARM64_URL="${BASE_URL}/${ARM64_TARBALL}"
             ARMV7_URL="${BASE_URL}/${ARMV7_TARBALL}"
+            ESP32_URL="${BASE_URL}/${ESP32_OTA_BIN}"
           fi
 
           jq -n \
@@ -247,6 +308,9 @@ jobs:
             --arg armv7_url "$ARMV7_URL" \
             --arg armv7_sha "$ARMV7_SHA" \
             --arg armv7_sig "$ARMV7_SIG" \
+            --arg esp32_url "$ESP32_URL" \
+            --arg esp32_sha "$ESP32_SHA" \
+            --arg esp32_sig "$ESP32_SIG" \
             '{
               version: $version,
               artifacts: {
@@ -257,12 +321,16 @@ jobs:
                 "armv7-unknown-linux-gnueabihf": (
                   { url: $armv7_url, sha256: $armv7_sha } +
                   (if $armv7_sig != "" then { ed25519_sig: $armv7_sig } else {} end)
+                ),
+                "xtensa-esp32s3-espidf": (
+                  { url: $esp32_url, sha256: $esp32_sha } +
+                  (if $esp32_sig != "" then { ed25519_sig: $esp32_sig } else {} end)
                 )
               }
             }' > latest.json
           cat latest.json
 
-      - name: Upload tarballs, install.sh, and latest.json to Cloudflare R2
+      - name: Upload tarballs, ESP32 binaries, install.sh, and latest.json to Cloudflare R2
         if: vars.PIXELHEART_R2_BUCKET != ''
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -274,10 +342,12 @@ jobs:
           BUCKET="${{ vars.PIXELHEART_R2_BUCKET }}"
           ARM64_TARBALL="pixelheart-${VERSION}-aarch64-linux.tar.gz"
           ARMV7_TARBALL="pixelheart-${VERSION}-armv7-linux.tar.gz"
+          ESP32_OTA_BIN="pixelheart-${VERSION}-esp32s3-ota.bin"
+          ESP32_FACTORY_BIN="pixelheart-${VERSION}-esp32s3-factory.bin"
 
           npm install -g wrangler@4
 
-          # Upload versioned tarballs first (immutable) BEFORE updating latest.json
+          # Upload versioned artifacts first (immutable) BEFORE updating latest.json
           wrangler r2 object put "${BUCKET}/releases/${TAG}/${ARM64_TARBALL}" \
             --remote \
             --file="${ARM64_TARBALL}" \
@@ -288,6 +358,18 @@ jobs:
             --remote \
             --file="${ARMV7_TARBALL}" \
             --content-type="application/gzip" \
+            --cache-control="public, max-age=31536000, immutable"
+
+          wrangler r2 object put "${BUCKET}/releases/${TAG}/${ESP32_OTA_BIN}" \
+            --remote \
+            --file="${ESP32_OTA_BIN}" \
+            --content-type="application/octet-stream" \
+            --cache-control="public, max-age=31536000, immutable"
+
+          wrangler r2 object put "${BUCKET}/releases/${TAG}/${ESP32_FACTORY_BIN}" \
+            --remote \
+            --file="${ESP32_FACTORY_BIN}" \
+            --content-type="application/octet-stream" \
             --cache-control="public, max-age=31536000, immutable"
 
           wrangler r2 object put "${BUCKET}/install.sh" \
@@ -312,6 +394,8 @@ jobs:
           gh release create "$TAG" \
             "pixelheart-${VERSION}-aarch64-linux.tar.gz" \
             "pixelheart-${VERSION}-armv7-linux.tar.gz" \
+            "pixelheart-${VERSION}-esp32s3-ota.bin" \
+            "pixelheart-${VERSION}-esp32s3-factory.bin" \
             latest.json \
             --title "PixelHeart ${TAG}" \
             --generate-notes

@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>PixelHeart</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
+    background: #121212; color: #f5f5f5; min-height: 100vh;
+    display: flex; justify-content: center; padding: 20px 16px;
+  }
+  .card {
+    width: 100%; max-width: 440px; border: 4px solid #f5f5f5;
+    background: #121212; padding: 18px; display: flex; flex-direction: column; gap: 14px;
+    align-self: flex-start;
+  }
+  .hdr {
+    display: flex; align-items: center; justify-content: space-between;
+    padding-bottom: 12px; border-bottom: 4px solid #2a2a2a;
+  }
+  .title { font-size: 22px; font-weight: 700; letter-spacing: 1px; display: flex; align-items: center; gap: 8px; }
+  .badge {
+    padding: 3px 8px; border: 3px solid #4CAF50; background: rgba(76,175,80,.16);
+    color: #4CAF50; font-size: 12px; font-weight: 700;
+  }
+  .row { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+  .list { display: flex; flex-direction: column; gap: 8px; }
+  button, input { font-family: inherit; }
+  .btn {
+    width: 100%; padding: 12px; background: #181818; color: #f5f5f5;
+    border: 4px solid #333; font-size: 16px; cursor: pointer; text-align: left;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .btn.sel { border-color: #fff; background: #1a2d1b; box-shadow: inset 6px 0 0 #4CAF50; }
+  .btn-primary {
+    width: 100%; padding: 12px; background: #4CAF50; color: #121212;
+    border: 4px solid #f5f5f5; font-size: 18px; font-weight: 700; cursor: pointer;
+  }
+  .btn-sec {
+    padding: 8px 12px; background: #121212; color: #f5f5f5;
+    border: 3px solid #f5f5f5; font-size: 13px; font-weight: 700; cursor: pointer;
+  }
+  .btn-danger {
+    width: 100%; padding: 11px; background: #121212; color: #ff8a80;
+    border: 4px solid #ef5350; font-size: 15px; font-weight: 700; cursor: pointer;
+  }
+  .input {
+    width: 100%; padding: 11px; background: #121212; color: #fff;
+    border: 4px solid #f5f5f5; font-size: 16px;
+  }
+  .meta { font-size: 13px; color: #aaa; }
+  .err { border: 4px solid #ef5350; background: rgba(239,83,80,.14); color: #ff8a80; padding: 10px; font-size: 14px; }
+  .divider { height: 4px; background: #2a2a2a; }
+</style>
+</head>
+<body>
+<div id="root" class="card">Loading PixelHeart...</div>
+<script>
+const SCENES = ["Aquarium", "Bonsai", "Fire", "Snowy Cabin"];
+const root = document.getElementById("root");
+let status = null, state = { on: true, visualization: 0, volume: 0.5 }, nets = [], selSsid = "", msg = "";
+
+async function jfetch(url, opts) {
+  const r = await fetch(url, opts);
+  return r.json();
+}
+
+async function load() {
+  status = await jfetch("/api/1/status");
+  if (status.mode === "setup_ap") {
+    const s = await jfetch("/api/1/wifi/networks");
+    nets = s.networks || [];
+    renderSetup(s.last_error || status.last_error);
+  } else if (status.mode === "connecting") {
+    root.innerHTML = `<div class="hdr"><div class="title">PIXELHEART</div><span class="badge">CONNECTING</span></div>
+      <p>Joining <b>${status.ssid}</b>... Watch the LED display for the new QR code.</p>`;
+  } else {
+    const p = await jfetch("/api/1/poll-state");
+    if (p.state) state = p.state;
+    renderControl();
+  }
+}
+
+function renderSetup(err) {
+  root.innerHTML = `
+    <div class="hdr"><div class="title">PIXELHEART</div><span class="badge">SETUP</span></div>
+    <div class="meta">AP: ${status.ap_ssid || "pixelheart"} &middot; v${status.version}</div>
+    ${err ? `<div class="err">${err}</div>` : ""}
+    <div class="row"><span class="meta">${nets.length} networks found</span>
+      <button class="btn-sec" id="rescan">REFRESH</button></div>
+    <div class="list">${nets.map(n => `
+      <button class="btn ${selSsid===n.ssid?'sel':''}" data-ssid="${n.ssid.replace(/"/g,'&quot;')}">
+        <span>${n.ssid}</span><span class="meta">${n.security ? "LOCK " : ""}${n.signal}%</span>
+      </button>`).join("")}</div>
+    ${selSsid ? `
+      <input id="pw" class="input" type="password" placeholder="Password for ${selSsid}" />
+      <button id="conn" class="btn-primary">CONNECT</button>` : ""}`;
+  root.querySelectorAll("[data-ssid]").forEach(b => b.onclick = () => { selSsid = b.dataset.ssid; renderSetup(err); });
+  document.getElementById("rescan").onclick = async () => { await fetch("/api/1/wifi/rescan", {method:"POST"}); setTimeout(load, 1500); };
+  const conn = document.getElementById("conn");
+  if (conn) conn.onclick = async () => {
+    const password = document.getElementById("pw").value;
+    await fetch("/api/1/wifi/connect", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ ssid: selSsid, password }) });
+    status = { mode: "connecting", ssid: selSsid, uid: status.uid, version: status.version };
+    load();
+  };
+}
+
+function renderControl() {
+  root.innerHTML = `
+    <div class="hdr"><div class="title">PIXELHEART</div><button class="btn-sec" id="pwr">${state.on ? "ON" : "OFF"}</button></div>
+    <div class="meta">pixelheart_${status.uid} &middot; ${status.ssid || "Wi-Fi"} (${status.ip || ""}) &middot; v${status.version}</div>
+    <div class="list">${SCENES.map((name, i) => `
+      <button class="btn ${state.visualization===i?'sel':''}" data-viz="${i}">
+        <span>${name}</span>${state.visualization===i ? '<span class="badge">ACTIVE</span>' : ""}
+      </button>`).join("")}</div>
+    <div class="divider"></div>
+    <div class="row"><span class="meta">VOLUME</span><span id="vval">${Math.round(state.volume*100)}%</span></div>
+    <input id="vol" type="range" min="0" max="100" value="${Math.round(state.volume*100)}" />
+    <div class="divider"></div>
+    <button class="btn-sec" id="upd">CHECK FOR OTA UPDATE</button>
+    ${msg ? `<div class="meta" style="color:#4CAF50">${msg}</div>` : ""}
+    <button class="btn-danger" id="rst">RESET SETTINGS &amp; FORGET WI-FI</button>`;
+  document.getElementById("pwr").onclick = async () => {
+    const r = await jfetch("/api/1/toggle-on", { method:"POST", headers:{"Content-Type":"application/json"}, body:"{}" });
+    state.on = r.on; renderControl();
+  };
+  root.querySelectorAll("[data-viz]").forEach(b => b.onclick = async () => {
+    const v = Number(b.dataset.viz);
+    await fetch("/api/1/set-visualization", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ visualization: v }) });
+    state.visualization = v; renderControl();
+  });
+  document.getElementById("vol").onchange = async (e) => {
+    const v = Number(e.target.value) / 100;
+    state.volume = v;
+    document.getElementById("vval").textContent = Math.round(v*100) + "%";
+    await fetch("/api/1/volume", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ volume: v }) });
+  };
+  document.getElementById("upd").onclick = async () => {
+    const r = await fetch("/api/1/update/check", { method:"POST" });
+    msg = r.ok ? "Checking R2 for updates..." : "Update check already running.";
+    renderControl();
+  };
+  document.getElementById("rst").onclick = async () => {
+    if (!confirm("Forget Wi-Fi and reset to factory defaults?")) return;
+    const r = await jfetch("/api/1/factory-reset", { method:"POST" });
+    root.innerHTML = `<div class="hdr"><div class="title">PIXELHEART</div><span class="badge">RESETTING</span></div>
+      <p>Factory settings restored. Join Wi-Fi <b>${r.ap_ssid}</b> to set up again.</p>`;
+  };
+}
+
+load();
+</script>
+</body>
+</html>
