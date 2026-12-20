@@ -1,4 +1,4 @@
-use std::ffi::{CStr, CString};
+use std::ffi::CString;
 
 /// Drops root privileges to the given Unix user after privileged hardware/socket init.
 pub fn drop_privileges(username: &str) -> Result<(), String> {
@@ -11,11 +11,6 @@ pub fn drop_privileges(username: &str) -> Result<(), String> {
 
         let uid = (*pw).pw_uid;
         let gid = (*pw).pw_gid;
-        let home_dir = if !(*pw).pw_dir.is_null() {
-            CStr::from_ptr((*pw).pw_dir).to_str().ok().map(String::from)
-        } else {
-            None
-        };
 
         let cur_euid = libc::geteuid();
         if cur_euid != 0 {
@@ -49,12 +44,6 @@ pub fn drop_privileges(username: &str) -> Result<(), String> {
                 std::io::Error::last_os_error()
             ));
         }
-
-        if let Some(home) = home_dir {
-            std::env::set_var("HOME", home);
-        }
-        std::env::set_var("USER", username);
-        std::env::set_var("LOGNAME", username);
     }
     Ok(())
 }
