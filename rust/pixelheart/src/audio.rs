@@ -28,7 +28,7 @@ impl AudioPlayer {
         let (tx, rx) = mpsc::channel::<AudioCmd>();
 
         thread::Builder::new()
-            .name("lumiere-audio".into())
+            .name("pixelheart-audio".into())
             .spawn(move || {
                 let mut current_child: Option<Child> = None;
                 let mut current_file: Option<String> = None;

@@ -34,10 +34,10 @@ if [ "$STASHED" = true ]; then
     git stash pop
 fi
 
-echo "Building Lumiere Rust binary..."
-cargo build --release -p lumiere
+echo "Building PixelHeart Rust binary..."
+cargo build --release -p pixelheart
 
 echo "Restarting service..."
-sudo systemctl restart lumiere
+sudo systemctl restart pixelheart
 
 echo "Update complete!"

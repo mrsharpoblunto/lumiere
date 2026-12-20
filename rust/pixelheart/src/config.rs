@@ -1,6 +1,10 @@
 use std::env;
 use std::path::PathBuf;
 
+fn env_var(primary: &str, legacy: &str) -> Option<String> {
+    env::var(primary).ok().or_else(|| env::var(legacy).ok())
+}
+
 #[derive(Clone, Debug)]
 pub struct AppConfig {
     pub production: bool,
@@ -26,14 +30,14 @@ pub struct AppConfig {
 
 impl AppConfig {
     pub fn from_env() -> Self {
-        let production = env::var("LUMIERE_ENV")
-            .or_else(|_| env::var("NODE_ENV"))
+        let production = env_var("PIXELHEART_ENV", "LUMIERE_ENV")
+            .or_else(|| env::var("NODE_ENV").ok())
             .map(|v| v.eq_ignore_ascii_case("production"))
             .unwrap_or(false);
 
-        let https = env::var("LUMIERE_HTTPS")
+        let https = env_var("PIXELHEART_HTTPS", "LUMIERE_HTTPS")
             .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
-            .unwrap_or(production);
+            .unwrap_or(false);
 
         let default_port = if production {
             if https { 443 } else { 80 }
@@ -41,70 +45,69 @@ impl AppConfig {
             3000
         };
         let port = env::var("PORT")
-            .or_else(|_| env::var("LUMIERE_PORT"))
             .ok()
+            .or_else(|| env_var("PIXELHEART_PORT", "LUMIERE_PORT"))
             .and_then(|v| v.parse().ok())
             .unwrap_or(default_port);
 
         let ssl_cert = PathBuf::from(
-            env::var("LUMIERE_SSL_CERT").unwrap_or_else(|_| "ssl/server.crt".into()),
+            env_var("PIXELHEART_SSL_CERT", "LUMIERE_SSL_CERT")
+                .unwrap_or_else(|| "ssl/server.crt".into()),
         );
         let ssl_key = PathBuf::from(
-            env::var("LUMIERE_SSL_KEY").unwrap_or_else(|_| "ssl/server.key".into()),
+            env_var("PIXELHEART_SSL_KEY", "LUMIERE_SSL_KEY")
+                .unwrap_or_else(|| "ssl/server.key".into()),
         );
 
-        let latitude = env::var("LUMIERE_LATITUDE")
-            .ok()
+        let latitude = env_var("PIXELHEART_LATITUDE", "LUMIERE_LATITUDE")
             .and_then(|v| v.parse().ok())
             .unwrap_or(37.563);
-        let longitude = env::var("LUMIERE_LONGITUDE")
-            .ok()
+        let longitude = env_var("PIXELHEART_LONGITUDE", "LUMIERE_LONGITUDE")
             .and_then(|v| v.parse().ok())
             .unwrap_or(-122.3255);
 
-        let fps = env::var("LUMIERE_FPS")
-            .ok()
+        let fps = env_var("PIXELHEART_FPS", "LUMIERE_FPS")
             .and_then(|v| v.parse().ok())
             .unwrap_or(30);
 
         let persist_dir = PathBuf::from(
-            env::var("LUMIERE_PERSIST_DIR").unwrap_or_else(|_| "persist".into()),
+            env_var("PIXELHEART_PERSIST_DIR", "LUMIERE_PERSIST_DIR")
+                .unwrap_or_else(|| "persist".into()),
         );
-        let audio_dir =
-            PathBuf::from(env::var("LUMIERE_AUDIO_DIR").unwrap_or_else(|_| "audio".into()));
-        let client_dir =
-            PathBuf::from(env::var("LUMIERE_CLIENT_DIR").unwrap_or_else(|_| "dist/client".into()));
+        let audio_dir = PathBuf::from(
+            env_var("PIXELHEART_AUDIO_DIR", "LUMIERE_AUDIO_DIR").unwrap_or_else(|| "audio".into()),
+        );
+        let client_dir = PathBuf::from(
+            env_var("PIXELHEART_CLIENT_DIR", "LUMIERE_CLIENT_DIR")
+                .unwrap_or_else(|| "dist/client".into()),
+        );
 
-        let volume_command =
-            env::var("LUMIERE_VOLUME_COMMAND").unwrap_or_else(|_| "amixer set Master".into());
-        let audio_command =
-            env::var("LUMIERE_AUDIO_COMMAND").unwrap_or_else(|_| "mpg123".into());
+        let volume_command = env_var("PIXELHEART_VOLUME_COMMAND", "LUMIERE_VOLUME_COMMAND")
+            .unwrap_or_else(|| "amixer set Master".into());
+        let audio_command = env_var("PIXELHEART_AUDIO_COMMAND", "LUMIERE_AUDIO_COMMAND")
+            .unwrap_or_else(|| "mpg123".into());
 
-        let homekit_port = env::var("LUMIERE_HOMEKIT_PORT")
-            .ok()
+        let homekit_port = env_var("PIXELHEART_HOMEKIT_PORT", "LUMIERE_HOMEKIT_PORT")
             .and_then(|v| v.parse().ok())
             .unwrap_or(51826);
 
-        let homekit_pin = env::var("LUMIERE_HOMEKIT_PIN")
-            .ok()
+        let homekit_pin = env_var("PIXELHEART_HOMEKIT_PIN", "LUMIERE_HOMEKIT_PIN")
             .and_then(|s| parse_pin(&s))
             .unwrap_or([0, 3, 1, 4, 5, 1, 5, 5]);
 
-        let homekit_mac = env::var("LUMIERE_HOMEKIT_MAC")
-            .ok()
+        let homekit_mac = env_var("PIXELHEART_HOMEKIT_MAC", "LUMIERE_HOMEKIT_MAC")
             .and_then(|s| parse_mac(&s))
             .unwrap_or([0x1A, 0x2B, 0x3C, 0x4D, 0x5F, 0xFF]);
 
-        let homekit_enabled = env::var("LUMIERE_HOMEKIT_DISABLED")
+        let homekit_enabled = env_var("PIXELHEART_HOMEKIT_DISABLED", "LUMIERE_HOMEKIT_DISABLED")
             .map(|v| !matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
             .unwrap_or(true);
 
-        let drop_user = env::var("LUMIERE_DROP_USER")
-            .ok()
-            .filter(|s| !s.trim().is_empty());
+        let drop_user =
+            env_var("PIXELHEART_DROP_USER", "LUMIERE_DROP_USER").filter(|s| !s.trim().is_empty());
 
         let headless = env::args().any(|a| a == "--headless")
-            || env::var("LUMIERE_HEADLESS")
+            || env_var("PIXELHEART_HEADLESS", "LUMIERE_HEADLESS")
                 .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
                 .unwrap_or(false);
 

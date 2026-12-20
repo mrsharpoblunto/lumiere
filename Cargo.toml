@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
 members = [
-    "rust/lumiere-core",
-    "rust/lumiere-wasm",
-    "rust/lumiere",
+    "rust/pixelheart-core",
+    "rust/pixelheart-wasm",
+    "rust/pixelheart",
 ]
 
 [profile.release]
