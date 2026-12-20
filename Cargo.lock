@@ -2119,6 +2119,7 @@ dependencies = [
  "qrcode",
  "rand 0.8.8",
  "rpi-led-matrix",
+ "rpi-led-matrix-sys",
  "rustls",
  "semver",
  "serde",

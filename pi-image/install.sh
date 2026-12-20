@@ -104,12 +104,26 @@ fi
 
 # Install systemd units, Polkit rule, and NetworkManager captive-portal dnsmasq config
 if [ -d "$RELEASE_DIR/pi-image" ]; then
-  install -m 0644 "$RELEASE_DIR/pi-image/pixelheart.service" /etc/systemd/system/pixelheart.service
-  install -m 0644 "$RELEASE_DIR/pi-image/pixelheart-updater.service" /etc/systemd/system/pixelheart-updater.service
+  sed \
+    -e "s|/opt/pixelheart|${INSTALL_DIR}|g" \
+    -e "s|/var/lib/pixelheart|${PERSIST_DIR}|g" \
+    -e "s|PIXELHEART_DROP_USER=pi|PIXELHEART_DROP_USER=${PI_USER}|g" \
+    "$RELEASE_DIR/pi-image/pixelheart.service" > /etc/systemd/system/pixelheart.service
+  chmod 0644 /etc/systemd/system/pixelheart.service
+
+  sed \
+    -e "s|/opt/pixelheart|${INSTALL_DIR}|g" \
+    -e "s|/var/lib/pixelheart|${PERSIST_DIR}|g" \
+    -e "s|^User=pi$|User=${PI_USER}|g" \
+    "$RELEASE_DIR/pi-image/pixelheart-updater.service" > /etc/systemd/system/pixelheart-updater.service
+  chmod 0644 /etc/systemd/system/pixelheart-updater.service
+
   install -m 0644 "$RELEASE_DIR/pi-image/pixelheart-updater.timer" /etc/systemd/system/pixelheart-updater.timer
 
   if [ -d /etc/polkit-1/rules.d ]; then
-    install -m 0644 "$RELEASE_DIR/pi-image/50-pixelheart.rules" /etc/polkit-1/rules.d/50-pixelheart.rules
+    sed "s|subject.user !== \"pi\"|subject.user !== \"${PI_USER}\"|g" \
+      "$RELEASE_DIR/pi-image/50-pixelheart.rules" > /etc/polkit-1/rules.d/50-pixelheart.rules
+    chmod 0644 /etc/polkit-1/rules.d/50-pixelheart.rules
   fi
 
   if [ -d /etc/NetworkManager/dnsmasq-shared.d ]; then
