@@ -5,11 +5,43 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release semver (e.g. 1.0.0); defaults to Cargo.toml version'
+        required: false
+        type: string
 
 permissions:
   contents: write
 
 jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve release version
+        id: ver
+        run: |
+          if [ -n "${{ inputs.version }}" ]; then
+            VERSION="${{ inputs.version }}"
+            VERSION="${VERSION#v}"
+            TAG="v${VERSION}"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION=$(grep -m1 '^version' rust/pixelheart/Cargo.toml | cut -d'"' -f2)
+            TAG="v${VERSION}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release version=${VERSION} tag=${TAG}"
+
   build-client:
     runs-on: ubuntu-latest
     steps:
@@ -45,14 +77,14 @@ jobs:
           path: dist/client
 
   build-arm64:
-    needs: build-client
+    needs: [meta, build-client]
     runs-on: ubuntu-24.04-arm
+    # Build on Debian Bookworm (glibc 2.36) so the binary runs cleanly on Raspberry Pi OS Bookworm & newer.
+    container:
+      image: rust:bookworm
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
@@ -65,94 +97,221 @@ jobs:
 
       - name: Build aarch64 PixelHeart binary
         env:
+          PIXELHEART_VERSION: ${{ needs.meta.outputs.version }}
           PIXELHEART_RELEASE_PUBKEY: ${{ vars.PIXELHEART_RELEASE_PUBKEY }}
-        run: cargo build --release -p pixelheart
-
-      - name: Package release tarball
-        id: pkg
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          if [ -z "$VERSION" ] || [ "$VERSION" = "main" ]; then
-            VERSION=$(grep -m1 '^version' rust/pixelheart/Cargo.toml | cut -d'"' -f2)
-          fi
+          cargo build --release -p pixelheart
+          ./target/release/pixelheart --version
+
+      - name: Package aarch64 release tarball
+        run: |
+          VERSION="${{ needs.meta.outputs.version }}"
           TARBALL="pixelheart-${VERSION}-aarch64-linux.tar.gz"
           STAGE=$(mktemp -d)
           cp target/release/pixelheart "$STAGE/pixelheart"
           cp -r dist/client "$STAGE/client"
           cp -r audio "$STAGE/audio"
-          tar -C "$STAGE" -czf "$TARBALL" pixelheart client audio
-          SHA256=$(sha256sum "$TARBALL" | awk '{print $1}')
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "tarball=$TARBALL" >> "$GITHUB_OUTPUT"
-          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+          cp -r pi-image "$STAGE/pi-image"
+          tar -C "$STAGE" -czf "$TARBALL" pixelheart client audio pi-image
+          mkdir -p out-arm64
+          mv "$TARBALL" out-arm64/
+          cp target/release/pixelheart out-arm64/pixelheart-signer
 
-      - name: Sign release tarball (if PIXELHEART_SIGNING_KEY secret is set)
-        id: sign
+      - name: Upload aarch64 release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-arm64
+          path: out-arm64
+
+  build-armv7:
+    needs: [meta, build-client]
+    runs-on: ubuntu-latest
+    # Cross-compile for 32-bit Raspberry Pi OS Bookworm (armv7-unknown-linux-gnueabihf, glibc 2.36).
+    container:
+      image: rust:bookworm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install armhf cross-compiler & target
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf libc6-dev-armhf-cross
+          rustup target add armv7-unknown-linux-gnueabihf
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Download client bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-client
+          path: dist/client
+
+      - name: Cross-compile armv7 PixelHeart binary
+        env:
+          PIXELHEART_VERSION: ${{ needs.meta.outputs.version }}
+          PIXELHEART_RELEASE_PUBKEY: ${{ vars.PIXELHEART_RELEASE_PUBKEY }}
+          HOST_CC: gcc
+          HOST_CXX: g++
+          CC_x86_64_unknown_linux_gnu: gcc
+          CXX_x86_64_unknown_linux_gnu: g++
+          CC_armv7_unknown_linux_gnueabihf: arm-linux-gnueabihf-gcc
+          CXX_armv7_unknown_linux_gnueabihf: arm-linux-gnueabihf-g++
+          AR_armv7_unknown_linux_gnueabihf: arm-linux-gnueabihf-ar
+          CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_LINKER: arm-linux-gnueabihf-gcc
+          # Used by rpi-led-matrix-sys Makefile
+          CC: arm-linux-gnueabihf-gcc
+          CXX: arm-linux-gnueabihf-g++
+          AR: arm-linux-gnueabihf-ar
+        run: cargo build --release --target armv7-unknown-linux-gnueabihf -p pixelheart
+
+      - name: Package armv7 release tarball
+        run: |
+          VERSION="${{ needs.meta.outputs.version }}"
+          TARBALL="pixelheart-${VERSION}-armv7-linux.tar.gz"
+          STAGE=$(mktemp -d)
+          cp target/armv7-unknown-linux-gnueabihf/release/pixelheart "$STAGE/pixelheart"
+          cp -r dist/client "$STAGE/client"
+          cp -r audio "$STAGE/audio"
+          cp -r pi-image "$STAGE/pi-image"
+          tar -C "$STAGE" -czf "$TARBALL" pixelheart client audio pi-image
+          mkdir -p out-armv7
+          mv "$TARBALL" out-armv7/
+
+      - name: Upload armv7 release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-armv7
+          path: out-armv7
+
+  publish:
+    needs: [meta, build-arm64, build-armv7]
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js for Wrangler R2 upload
+        if: vars.PIXELHEART_R2_BUCKET != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+
+      - name: Sign tarballs and generate latest.json
         env:
           PIXELHEART_SIGNING_KEY: ${{ secrets.PIXELHEART_SIGNING_KEY }}
+          R2_PUBLIC_URL: ${{ vars.PIXELHEART_R2_PUBLIC_URL }}
         run: |
-          if [ -n "$PIXELHEART_SIGNING_KEY" ]; then
-            SIG_JSON=$(./target/release/pixelheart sign "${{ steps.pkg.outputs.tarball }}")
-            SIG=$(echo "$SIG_JSON" | jq -r '.ed25519_sig')
-            echo "sig=$SIG" >> "$GITHUB_OUTPUT"
-          else
-            echo "sig=" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          VERSION="${{ needs.meta.outputs.version }}"
+          TAG="${{ needs.meta.outputs.tag }}"
+          SIGNER="release-artifacts/release-arm64/pixelheart-signer"
+          chmod +x "$SIGNER"
+
+          ARM64_TARBALL="pixelheart-${VERSION}-aarch64-linux.tar.gz"
+          ARMV7_TARBALL="pixelheart-${VERSION}-armv7-linux.tar.gz"
+          cp "release-artifacts/release-arm64/${ARM64_TARBALL}" "./${ARM64_TARBALL}"
+          cp "release-artifacts/release-armv7/${ARMV7_TARBALL}" "./${ARMV7_TARBALL}"
+
+          ARM64_SHA=$(sha256sum "$ARM64_TARBALL" | awk '{print $1}')
+          ARMV7_SHA=$(sha256sum "$ARMV7_TARBALL" | awk '{print $1}')
+          ARM64_SIG=""
+          ARMV7_SIG=""
+
+          if [ -n "${PIXELHEART_SIGNING_KEY:-}" ]; then
+            ARM64_SIG=$("$SIGNER" sign "$ARM64_TARBALL" | jq -r '.ed25519_sig')
+            ARMV7_SIG=$("$SIGNER" sign "$ARMV7_TARBALL" | jq -r '.ed25519_sig')
           fi
 
-      - name: Upload to Cloudflare R2 (optional, if PIXELHEART_R2_BUCKET var is set)
-        id: r2
+          if [ -n "${R2_PUBLIC_URL:-}" ]; then
+            BASE_URL="${R2_PUBLIC_URL%/}"
+            ARM64_URL="${BASE_URL}/releases/${TAG}/${ARM64_TARBALL}"
+            ARMV7_URL="${BASE_URL}/releases/${TAG}/${ARMV7_TARBALL}"
+          else
+            BASE_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}"
+            ARM64_URL="${BASE_URL}/${ARM64_TARBALL}"
+            ARMV7_URL="${BASE_URL}/${ARMV7_TARBALL}"
+          fi
+
+          jq -n \
+            --arg version "$VERSION" \
+            --arg arm64_url "$ARM64_URL" \
+            --arg arm64_sha "$ARM64_SHA" \
+            --arg arm64_sig "$ARM64_SIG" \
+            --arg armv7_url "$ARMV7_URL" \
+            --arg armv7_sha "$ARMV7_SHA" \
+            --arg armv7_sig "$ARMV7_SIG" \
+            '{
+              version: $version,
+              artifacts: {
+                "aarch64-unknown-linux-gnu": (
+                  { url: $arm64_url, sha256: $arm64_sha } +
+                  (if $arm64_sig != "" then { ed25519_sig: $arm64_sig } else {} end)
+                ),
+                "armv7-unknown-linux-gnueabihf": (
+                  { url: $armv7_url, sha256: $armv7_sha } +
+                  (if $armv7_sig != "" then { ed25519_sig: $armv7_sig } else {} end)
+                )
+              }
+            }' > latest.json
+          cat latest.json
+
+      - name: Upload tarballs, install.sh, and latest.json to Cloudflare R2
         if: vars.PIXELHEART_R2_BUCKET != ''
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          npx wrangler r2 object put \
-            "${{ vars.PIXELHEART_R2_BUCKET }}/${{ steps.pkg.outputs.tarball }}" \
-            --file="${{ steps.pkg.outputs.tarball }}" \
-            --content-type="application/gzip"
-          echo "url=${{ vars.PIXELHEART_R2_PUBLIC_URL }}/${{ steps.pkg.outputs.tarball }}" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          VERSION="${{ needs.meta.outputs.version }}"
+          TAG="${{ needs.meta.outputs.tag }}"
+          BUCKET="${{ vars.PIXELHEART_R2_BUCKET }}"
+          ARM64_TARBALL="pixelheart-${VERSION}-aarch64-linux.tar.gz"
+          ARMV7_TARBALL="pixelheart-${VERSION}-armv7-linux.tar.gz"
 
-      - name: Generate latest.json manifest
-        run: |
-          ARTIFACT_URL="${{ steps.r2.outputs.url }}"
-          if [ -z "$ARTIFACT_URL" ]; then
-            ARTIFACT_URL="https://github.com/${{ github.repository }}/releases/download/${GITHUB_REF_NAME}/${{ steps.pkg.outputs.tarball }}"
-          fi
-          SIG="${{ steps.sign.outputs.sig }}"
-          jq -n \
-            --arg version "${{ steps.pkg.outputs.version }}" \
-            --arg url "$ARTIFACT_URL" \
-            --arg sha256 "${{ steps.pkg.outputs.sha256 }}" \
-            --arg sig "$SIG" \
-            '{
-              version: $version,
-              artifacts: {
-                "aarch64-unknown-linux-gnu": (
-                  { url: $url, sha256: $sha256 } +
-                  (if $sig != "" then { ed25519_sig: $sig } else {} end)
-                )
-              }
-            }' > latest.json
-          cat latest.json
+          npm install -g wrangler@4
+
+          # Upload versioned tarballs first (immutable) BEFORE updating latest.json
+          wrangler r2 object put "${BUCKET}/releases/${TAG}/${ARM64_TARBALL}" \
+            --remote \
+            --file="${ARM64_TARBALL}" \
+            --content-type="application/gzip" \
+            --cache-control="public, max-age=31536000, immutable"
+
+          wrangler r2 object put "${BUCKET}/releases/${TAG}/${ARMV7_TARBALL}" \
+            --remote \
+            --file="${ARMV7_TARBALL}" \
+            --content-type="application/gzip" \
+            --cache-control="public, max-age=31536000, immutable"
+
+          wrangler r2 object put "${BUCKET}/install.sh" \
+            --remote \
+            --file="pi-image/install.sh" \
+            --content-type="text/x-shellscript; charset=utf-8" \
+            --cache-control="no-cache"
+
+          wrangler r2 object put "${BUCKET}/latest.json" \
+            --remote \
+            --file="latest.json" \
+            --content-type="application/json" \
+            --cache-control="no-cache"
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            "${{ steps.pkg.outputs.tarball }}" \
+          VERSION="${{ needs.meta.outputs.version }}"
+          TAG="${{ needs.meta.outputs.tag }}"
+          gh release create "$TAG" \
+            "pixelheart-${VERSION}-aarch64-linux.tar.gz" \
+            "pixelheart-${VERSION}-armv7-linux.tar.gz" \
             latest.json \
-            --title "PixelHeart $GITHUB_REF_NAME" \
+            --title "PixelHeart ${TAG}" \
             --generate-notes
-
-      - name: Upload latest.json to Cloudflare R2 (if configured)
-        if: vars.PIXELHEART_R2_BUCKET != ''
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          npx wrangler r2 object put \
-            "${{ vars.PIXELHEART_R2_BUCKET }}/latest.json" \
-            --file=latest.json \
-            --content-type="application/json"

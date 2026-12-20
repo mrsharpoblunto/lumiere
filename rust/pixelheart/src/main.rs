@@ -67,7 +67,7 @@ fn main() {
                 return;
             }
             "--version" | "-V" => {
-                println!("pixelheart {}", env!("CARGO_PKG_VERSION"));
+                println!("pixelheart {}", config::APP_VERSION);
                 return;
             }
             _ => {}

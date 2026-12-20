@@ -145,7 +145,7 @@ impl ProvisioningManager {
         DeviceStatus {
             mode: guard.mode.clone(),
             uid: self.uid.clone(),
-            version: env!("CARGO_PKG_VERSION"),
+            version: crate::config::APP_VERSION,
         }
     }
 
