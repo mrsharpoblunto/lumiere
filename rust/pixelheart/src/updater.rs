@@ -1,7 +1,7 @@
 #[cfg(not(any(feature = "linux-updater", feature = "esp-ota")))]
 compile_error!("Enable either the default `linux-updater` feature or `--features esp-ota` / `--features esp32`.");
 
-use crate::config::AppConfig;
+use crate::config::{AppConfig, APP_VERSION};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
@@ -112,7 +112,7 @@ pub fn update_status(cfg: &AppConfig, in_progress: bool) -> UpdateStatus {
         .clone()
         .unwrap_or_else(|| current_target_triple().to_string());
     UpdateStatus {
-        version: env!("CARGO_PKG_VERSION"),
+        version: APP_VERSION,
         backend: if cfg!(feature = "esp-ota") {
             "esp-ota"
         } else {
@@ -246,8 +246,8 @@ pub fn commit_healthy_boot(cfg: &AppConfig) {
 /// atomic symlink swap by default), and triggers a restart/reboot.
 /// Returns `Ok(true)` if an update was installed.
 pub fn cmd_check_update(cfg: &AppConfig, restart_service: bool) -> Result<bool, String> {
-    let current_ver = Version::parse(env!("CARGO_PKG_VERSION"))
-        .map_err(|e| format!("invalid current semver: {}", e))?;
+    let current_ver = Version::parse(APP_VERSION.trim_start_matches('v'))
+        .map_err(|e| format!("invalid current semver '{}': {}", APP_VERSION, e))?;
 
     let mut resp = ureq::get(&cfg.update_manifest_url)
         .call()

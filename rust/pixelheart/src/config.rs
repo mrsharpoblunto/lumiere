@@ -1,6 +1,16 @@
 use std::env;
 use std::path::PathBuf;
 
+/// Release version baked into the binary at build time.
+/// CI sets `PIXELHEART_VERSION` from the git tag (e.g. `1.0.1`) so tagged releases
+/// report their true semver without requiring a manual Cargo.toml bump.
+pub const APP_VERSION: &str = match option_env!("PIXELHEART_VERSION") {
+    Some(v) if !v.is_empty() => v,
+    _ => env!("CARGO_PKG_VERSION"),
+};
+
+pub const DEFAULT_UPDATE_MANIFEST_URL: &str = "https://releases.pixelheart.io/latest.json";
+
 fn env_var(primary: &str, legacy: &str) -> Option<String> {
     env::var(primary).ok().or_else(|| env::var(legacy).ok())
 }
@@ -147,7 +157,7 @@ impl AppConfig {
             env::var("PIXELHEART_MOCK_WIFI_IP").unwrap_or_else(|_| "192.168.1.42".into());
 
         let update_manifest_url = env::var("PIXELHEART_UPDATE_MANIFEST_URL")
-            .unwrap_or_else(|_| "https://pixelheart.io/releases/latest.json".into());
+            .unwrap_or_else(|_| DEFAULT_UPDATE_MANIFEST_URL.into());
         let update_pubkey_b64 = env::var("PIXELHEART_UPDATE_PUBKEY")
             .ok()
             .filter(|s| !s.trim().is_empty());
