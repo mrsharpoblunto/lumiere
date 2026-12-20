@@ -98,8 +98,107 @@ ln -sfn "releases/${VERSION}" "${INSTALL_DIR}/current.tmp"
 mv -Tf "${INSTALL_DIR}/current.tmp" "${INSTALL_DIR}/current"
 
 # Ensure non-root runtime user owns install + persist directories for auto-updates & state
+PI_UID="1000"
+PI_HOME="/home/${PI_USER}"
 if id "$PI_USER" >/dev/null 2>&1; then
+  PI_UID=$(id -u "$PI_USER")
+  PI_HOME=$(getent passwd "$PI_USER" | cut -d: -f6)
   chown -R "${PI_USER}:${PI_USER}" "$INSTALL_DIR" "$PERSIST_DIR"
+  usermod -aG audio "$PI_USER" 2>/dev/null || true
+fi
+
+# Install audio runtime packages (needed on Raspberry Pi OS Lite where PipeWire/mpg123 aren't preinstalled)
+if command -v apt-get >/dev/null 2>&1; then
+  MISSING_PKGS=()
+  for pkg in mpg123 alsa-utils pipewire pipewire-pulse pipewire-alsa wireplumber pulseaudio-utils; do
+    if ! dpkg -s "$pkg" >/dev/null 2>&1; then
+      MISSING_PKGS+=("$pkg")
+    fi
+  done
+  if [ "${#MISSING_PKGS[@]}" -gt 0 ]; then
+    echo "Installing audio dependencies: ${MISSING_PKGS[*]}..."
+    apt-get update -qq || true
+    apt-get install -y -qq "${MISSING_PKGS[@]}" || true
+  fi
+fi
+
+# Disable onboard PWM audio (required for Adafruit RGB Matrix HAT PWM and keeps USB DAC default)
+REBOOT_RECOMMENDED=0
+BOOT_CONFIG=""
+if [ -f /boot/firmware/config.txt ]; then
+  BOOT_CONFIG="/boot/firmware/config.txt"
+elif [ -f /boot/config.txt ]; then
+  BOOT_CONFIG="/boot/config.txt"
+fi
+if [ -n "$BOOT_CONFIG" ]; then
+  if grep -Eq '^[[:space:]]*dtparam=audio=on' "$BOOT_CONFIG"; then
+    sed -i -E 's/^[[:space:]]*dtparam=audio=on/dtparam=audio=off/' "$BOOT_CONFIG"
+    REBOOT_RECOMMENDED=1
+  elif ! grep -Eq '^[[:space:]]*dtparam=audio=off' "$BOOT_CONFIG"; then
+    printf '\n# Required for RGB Matrix HAT PWM audio isolation\ndtparam=audio=off\n' >> "$BOOT_CONFIG"
+    REBOOT_RECOMMENDED=1
+  fi
+fi
+if [ -d /etc/modprobe.d ]; then
+  if ! grep -Eq '^[[:space:]]*blacklist[[:space:]]+snd_bcm2835' /etc/modprobe.d/raspi-blacklist.conf 2>/dev/null; then
+    printf 'blacklist snd_bcm2835\n' >> /etc/modprobe.d/raspi-blacklist.conf
+    REBOOT_RECOMMENDED=1
+  fi
+fi
+
+# Configure headless PipeWire audio for $PI_USER
+if id "$PI_USER" >/dev/null 2>&1; then
+  # Prevent legacy PulseAudio from conflicting with PipeWire
+  systemctl disable --now pulseaudio.service 2>/dev/null || true
+
+  # On Raspberry Pi OS Desktop images, mask rpi-first-boot-wizard audio so it cannot steal USB DACs
+  if id rpi-first-boot-wizard >/dev/null 2>&1; then
+    WIZ_UID=$(id -u rpi-first-boot-wizard)
+    WIZ_HOME=$(getent passwd rpi-first-boot-wizard | cut -d: -f6)
+    mkdir -p "${WIZ_HOME}/.config/systemd/user"
+    for unit in wireplumber.service pipewire.service pipewire.socket pipewire-pulse.service pipewire-pulse.socket; do
+      ln -sfn /dev/null "${WIZ_HOME}/.config/systemd/user/${unit}"
+    done
+    chown -R rpi-first-boot-wizard:rpi-first-boot-wizard "${WIZ_HOME}/.config" 2>/dev/null || true
+    if [ -d "/run/user/${WIZ_UID}" ]; then
+      su -s /bin/sh rpi-first-boot-wizard -c \
+        "XDG_RUNTIME_DIR=/run/user/${WIZ_UID} systemctl --user stop wireplumber.service pipewire-pulse.service pipewire.service pipewire.socket pipewire-pulse.socket" \
+        2>/dev/null || true
+    fi
+  fi
+
+  # Install WirePlumber USB-audio priority rules (both 0.4 Lua and 0.5+ SPA-JSON)
+  if [ -d "$RELEASE_DIR/pi-image" ]; then
+    mkdir -p "${PI_HOME}/.config/wireplumber/main.lua.d" "${PI_HOME}/.config/wireplumber/wireplumber.conf.d"
+    if [ -f "$RELEASE_DIR/pi-image/51-usb-audio-priority.lua" ]; then
+      install -m 0644 "$RELEASE_DIR/pi-image/51-usb-audio-priority.lua" \
+        "${PI_HOME}/.config/wireplumber/main.lua.d/51-usb-audio-priority.lua"
+    fi
+    if [ -f "$RELEASE_DIR/pi-image/51-usb-audio-priority.conf" ]; then
+      install -m 0644 "$RELEASE_DIR/pi-image/51-usb-audio-priority.conf" \
+        "${PI_HOME}/.config/wireplumber/wireplumber.conf.d/51-usb-audio-priority.conf"
+    fi
+    chown -R "${PI_USER}:${PI_USER}" "${PI_HOME}/.config/wireplumber" 2>/dev/null || true
+  fi
+
+  # Enable linger so PipeWire/WirePlumber start at boot without a login session
+  loginctl enable-linger "$PI_USER" 2>/dev/null || true
+  systemctl start "user@${PI_UID}.service" 2>/dev/null || true
+
+  if [ -d "/run/user/${PI_UID}" ]; then
+    su -s /bin/sh "$PI_USER" -c "
+      export XDG_RUNTIME_DIR=/run/user/${PI_UID}
+      systemctl --user disable --now pulseaudio.service pulseaudio.socket 2>/dev/null || true
+      systemctl --user mask pulseaudio.service pulseaudio.socket 2>/dev/null || true
+      systemctl --user enable --now pipewire.service pipewire-pulse.service wireplumber.service 2>/dev/null || true
+      systemctl --user restart wireplumber.service 2>/dev/null || true
+      sleep 1
+      USB_SINK=\$(pactl list sinks short 2>/dev/null | awk '/alsa_output\.usb-/{print \$2; exit}')
+      if [ -n \"\$USB_SINK\" ]; then
+        pactl set-default-sink \"\$USB_SINK\" 2>/dev/null || true
+      fi
+    " || true
+  fi
 fi
 
 # Install systemd units, Polkit rule, and NetworkManager captive-portal dnsmasq config
@@ -108,6 +207,9 @@ if [ -d "$RELEASE_DIR/pi-image" ]; then
     -e "s|/opt/pixelheart|${INSTALL_DIR}|g" \
     -e "s|/var/lib/pixelheart|${PERSIST_DIR}|g" \
     -e "s|PIXELHEART_DROP_USER=pi|PIXELHEART_DROP_USER=${PI_USER}|g" \
+    -e "s|HOME=/home/pi|HOME=${PI_HOME}|g" \
+    -e "s|user@1000.service|user@${PI_UID}.service|g" \
+    -e "s|/run/user/1000|/run/user/${PI_UID}|g" \
     "$RELEASE_DIR/pi-image/pixelheart.service" > /etc/systemd/system/pixelheart.service
   chmod 0644 /etc/systemd/system/pixelheart.service
 
@@ -131,16 +233,13 @@ if [ -d "$RELEASE_DIR/pi-image" ]; then
   fi
 fi
 
-# Ensure mpg123 / alsa-utils are available if apt is present (optional, non-fatal)
-if command -v apt-get >/dev/null 2>&1 && ! command -v mpg123 >/dev/null 2>&1; then
-  apt-get update -qq || true
-  apt-get install -y -qq mpg123 || true
-fi
-
 systemctl daemon-reload
 systemctl enable pixelheart.service pixelheart-updater.timer
 systemctl restart pixelheart.service
 systemctl start pixelheart-updater.timer
 
 echo "PixelHeart v${VERSION} installed and running!"
+if [ "$REBOOT_RECOMMENDED" -eq 1 ]; then
+  echo "Note: onboard audio was disabled for RGB Matrix HAT PWM — reboot once to apply."
+fi
 echo "Check logs with: journalctl -u pixelheart.service -f"

@@ -132,7 +132,9 @@ cargo build --release
 
 ## Audio (Headless Raspberry Pi Setup)
 
-When running headless, audio uses PipeWire as a user service with linger enabled so it starts at boot without a login session.
+`pi-image/install.sh` automatically installs PipeWire + WirePlumber + `mpg123` + `alsa-utils`, disables onboard PWM audio (`dtparam=audio=off` + `blacklist snd_bcm2835`), enables user linger, masks conflicting `rpi-first-boot-wizard` / `pulseaudio` units, and installs WirePlumber rules (`51-usb-audio-priority.lua` / `.conf`) so any USB speaker/DAC is preferred over HDMI automatically.
+
+If you need to verify or configure audio manually on a headless Pi:
 
 - Disable PulseAudio to avoid conflicts with PipeWire:
 ```bash
@@ -141,19 +143,15 @@ systemctl --user mask pulseaudio.service pulseaudio.socket
 sudo systemctl disable --now pulseaudio.service
 ```
 
-- Enable PipeWire:
+- Ensure PipeWire + WirePlumber are enabled and linger is active:
 ```bash
-systemctl --user enable pipewire pipewire-pulse
-```
-
-- Enable linger so user services start at boot:
-```bash
+systemctl --user enable --now pipewire pipewire-pulse wireplumber
 sudo loginctl enable-linger pi
 ```
 
-- Set the default audio output to your USB sound card:
+- Verify the USB audio output is active:
 ```bash
-pactl set-default-sink alsa_output.usb-Generic_USB2.0_Device_20130101ph0-00.analog-stereo
+pactl list sinks short
 ```
 
 ## Local Development
