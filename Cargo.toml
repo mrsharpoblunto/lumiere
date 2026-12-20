@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = [
+    "rust/lumiere-core",
+    "rust/lumiere-wasm",
+    "rust/lumiere-renderer",
+]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
