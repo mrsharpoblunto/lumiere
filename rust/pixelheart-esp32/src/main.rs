@@ -85,7 +85,10 @@ fn main() -> anyhow::Result<()> {
                 ota::confirm_running_slot_valid();
 
                 loop {
-                    if st.is_online() && !st.update_in_progress.swap(true, Ordering::SeqCst) {
+                    if st.is_online()
+                        && st.is_auto_update_enabled()
+                        && !st.update_in_progress.swap(true, Ordering::SeqCst)
+                    {
                         if let Err(err) = ota::check_and_apply_update() {
                             warn!("Scheduled ESP OTA check failed: {}", err);
                         }

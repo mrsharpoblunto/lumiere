@@ -45,8 +45,8 @@ fn send_json<T: Serialize>(
 
 pub fn start_http_server(state: Arc<SharedState>) -> anyhow::Result<EspHttpServer<'static>> {
     let cfg = HttpServerConfig {
-        stack_size: 10 * 1024,
-        max_uri_handlers: 20,
+        stack_size: 14 * 1024,
+        max_uri_handlers: 24,
         ..Default::default()
     };
     let mut server = EspHttpServer::new(&cfg)?;
@@ -237,14 +237,47 @@ pub fn start_http_server(state: Arc<SharedState>) -> anyhow::Result<EspHttpServe
         let st = Arc::clone(&state);
         server.fn_handler("/api/1/update/status", Method::Get, move |req| {
             let busy = st.update_in_progress.load(Ordering::SeqCst);
-            send_json(req, 200, &ota::update_status(busy))
+            let auto_upd = st.is_auto_update_enabled();
+            send_json(req, 200, &ota::update_status(busy, auto_upd))
         })?;
     }
 
-    // POST /api/1/update/check
+    // POST /api/1/update/settings
     {
         let st = Arc::clone(&state);
+        server.fn_handler("/api/1/update/settings", Method::Post, move |mut req| {
+            #[derive(Deserialize)]
+            struct UpdSettingsReq {
+                auto_update: bool,
+            }
+            let raw = read_body_string(&mut req)?;
+            let body: UpdSettingsReq = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+            st.set_auto_update_enabled(body.auto_update);
+            send_json(
+                req,
+                200,
+                &serde_json::json!({ "success": true, "auto_update": body.auto_update }),
+            )
+        })?;
+    }
+
+    // POST /api/1/update/check (read-only manifest check)
+    {
         server.fn_handler("/api/1/update/check", Method::Post, move |req| {
+            match ota::check_available_update() {
+                Ok(res) => send_json(req, 200, &res),
+                Err(err) => {
+                    warn!("ESP OTA check failed: {}", err);
+                    send_json(req, 502, &serde_json::json!({ "error": err }))
+                }
+            }
+        })?;
+    }
+
+    // POST /api/1/update/apply (downloads, verifies, flashes inactive OTA slot, and reboots)
+    {
+        let st = Arc::clone(&state);
+        server.fn_handler("/api/1/update/apply", Method::Post, move |req| {
             if st.update_in_progress.swap(true, Ordering::SeqCst) {
                 return send_json(
                     req,
@@ -258,7 +291,7 @@ pub fn start_http_server(state: Arc<SharedState>) -> anyhow::Result<EspHttpServe
                 .stack_size(12 * 1024)
                 .spawn(move || {
                     if let Err(err) = ota::check_and_apply_update() {
-                        warn!("On-demand ESP OTA check failed: {}", err);
+                        warn!("On-demand ESP OTA apply failed: {}", err);
                     }
                     flag.store(false, Ordering::SeqCst);
                 });

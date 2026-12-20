@@ -60,6 +60,43 @@ struct BadVersions {
     versions: BTreeSet<String>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct UpdateSettings {
+    auto_update: bool,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self { auto_update: true }
+    }
+}
+
+pub fn is_auto_update_enabled(persist_dir: &Path) -> bool {
+    let path = persist_dir.join("update_settings.json");
+    fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<UpdateSettings>(&s).ok())
+        .map(|s| s.auto_update)
+        .unwrap_or(true)
+}
+
+pub fn set_auto_update_enabled(persist_dir: &Path, enabled: bool) -> Result<bool, String> {
+    let path = persist_dir.join("update_settings.json");
+    let settings = UpdateSettings {
+        auto_update: enabled,
+    };
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("failed to create dir {}: {}", parent.display(), e))?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let json = serde_json::to_string_pretty(&settings)
+        .map_err(|e| format!("json serialize failed: {}", e))?;
+    fs::write(&tmp, json).map_err(|e| format!("write failed: {}", e))?;
+    fs::rename(&tmp, &path).map_err(|e| format!("rename failed: {}", e))?;
+    Ok(enabled)
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct UpdateStatus {
     pub version: &'static str,
@@ -67,6 +104,7 @@ pub struct UpdateStatus {
     pub target: String,
     pub manifest_url: String,
     pub in_progress: bool,
+    pub auto_update: bool,
     #[cfg(feature = "esp-ota")]
     pub ota_slot: crate::esp_ota::OtaSlotStatus,
 }
@@ -128,6 +166,7 @@ pub fn update_status(cfg: &AppConfig, in_progress: bool) -> UpdateStatus {
         target,
         manifest_url: cfg.update_manifest_url.clone(),
         in_progress,
+        auto_update: is_auto_update_enabled(&cfg.persist_dir),
         #[cfg(feature = "esp-ota")]
         ota_slot: crate::esp_ota::slot_status(cfg),
     }
@@ -731,5 +770,19 @@ mod tests {
         bad.versions.insert("1.2.0".into());
         let res = evaluate_manifest("1.1.0", &manifest, "aarch64-unknown-linux-gnu", &bad).unwrap();
         assert!(!res.update_available);
+    }
+
+    #[test]
+    fn auto_update_setting_defaults_true_and_persists() {
+        let tmp = std::env::temp_dir().join(format!("ph-autoupd-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+
+        assert!(is_auto_update_enabled(&tmp));
+        assert!(!set_auto_update_enabled(&tmp, false).unwrap());
+        assert!(!is_auto_update_enabled(&tmp));
+        assert!(set_auto_update_enabled(&tmp, true).unwrap());
+        assert!(is_auto_update_enabled(&tmp));
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

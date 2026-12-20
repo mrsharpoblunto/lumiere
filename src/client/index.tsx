@@ -65,6 +65,7 @@ type UpdateStatusResponse = {
   backend: string;
   target: string;
   in_progress: boolean;
+  auto_update?: boolean;
   ota_slot?: {
     active_slot: string;
     pending_verify: boolean;
@@ -555,6 +556,8 @@ function SettingsModal({
   const [resetting, setResetting] = React.useState(false);
   const [updateInfo, setUpdateInfo] =
     React.useState<UpdateStatusResponse | null>(null);
+  const [autoUpdate, setAutoUpdate] = React.useState(true);
+  const [savingAutoUpdate, setSavingAutoUpdate] = React.useState(false);
   const [updatePhase, setUpdatePhase] = React.useState<UpdatePhase>("idle");
   const [availableVersion, setAvailableVersion] = React.useState<string | null>(
     null
@@ -626,6 +629,9 @@ function SettingsModal({
       .then((data: UpdateStatusResponse | null) => {
         if (data) {
           setUpdateInfo(data);
+          if (typeof data.auto_update === "boolean") {
+            setAutoUpdate(data.auto_update);
+          }
           startingVersionRef.current = data.version || status.version || "";
           if (data.in_progress) {
             setUpdatePhase("updating");
@@ -643,6 +649,29 @@ function SettingsModal({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+
+  const handleToggleAutoUpdate = (checked: boolean) => {
+    const prev = autoUpdate;
+    setAutoUpdate(checked);
+    setSavingAutoUpdate(true);
+    fetch("/api/1/update/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ auto_update: checked }),
+    })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("save failed"))))
+      .then((data: { auto_update?: boolean }) => {
+        if (typeof data.auto_update === "boolean") {
+          setAutoUpdate(data.auto_update);
+        }
+      })
+      .catch(() => {
+        setAutoUpdate(prev);
+      })
+      .finally(() => {
+        setSavingAutoUpdate(false);
+      });
+  };
 
   const handleCheckUpdate = () => {
     setUpdatePhase("checking");
@@ -765,6 +794,34 @@ function SettingsModal({
                 : ""}
             </span>
           </div>
+          <label className="pixel-checkbox-row">
+            <input
+              type="checkbox"
+              className="pixel-checkbox-input"
+              checked={autoUpdate}
+              disabled={savingAutoUpdate}
+              onChange={(e) => handleToggleAutoUpdate(e.target.checked)}
+            />
+            <span
+              className={`pixel-checkbox-box ${autoUpdate ? "checked" : ""}`}
+              aria-hidden="true"
+            >
+              {autoUpdate && (
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 7 7"
+                  shapeRendering="crispEdges"
+                >
+                  <path
+                    fill="#121212"
+                    d="M6 1h1v1H6V1zM5 2h1v1H5V2zM4 3h1v1H4V3zM3 4h1v1H3V4zM2 5h1v1H2V5zM1 4h1v1H1V4zM0 3h1v1H0V3z"
+                  />
+                </svg>
+              )}
+            </span>
+            <span className="pixel-checkbox-label">Automatic updates</span>
+          </label>
           {updatePhase === "available" ? (
             <button
               type="button"
@@ -1870,6 +1927,53 @@ function App() {
         .settings-note {
           font-size: 14px;
           color: #4CAF50;
+        }
+
+        .pixel-checkbox-row {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          padding: 10px 12px;
+          background: #181818;
+          border: 2px solid #2e2e2e;
+          cursor: pointer;
+          user-select: none;
+          position: relative;
+        }
+
+        .pixel-checkbox-input {
+          position: absolute;
+          opacity: 0;
+          width: 22px;
+          height: 22px;
+          margin: 0;
+          cursor: pointer;
+        }
+
+        .pixel-checkbox-box {
+          width: 22px;
+          height: 22px;
+          flex-shrink: 0;
+          background: #121212;
+          border: 3px solid #f5f5f5;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          transition: background-color 0.1s ease;
+        }
+
+        .pixel-checkbox-box.checked {
+          background: #4CAF50;
+        }
+
+        .pixel-checkbox-input:focus-visible + .pixel-checkbox-box {
+          outline: 2px solid #4CAF50;
+          outline-offset: 2px;
+        }
+
+        .pixel-checkbox-label {
+          font-size: 15px;
+          color: #f5f5f5;
         }
 
         .settings-divider {

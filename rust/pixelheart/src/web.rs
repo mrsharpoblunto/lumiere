@@ -31,6 +31,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/1/update/status", get(get_update_status))
         .route("/api/1/update/check", post(check_update))
         .route("/api/1/update/apply", post(apply_update))
+        .route("/api/1/update/settings", post(set_update_settings))
         .route("/api/1/wifi/networks", get(get_wifi_networks))
         .route("/api/1/wifi/rescan", post(trigger_wifi_rescan))
         .route("/api/1/wifi/connect", post(connect_wifi))
@@ -58,6 +59,33 @@ async fn get_status(State(app): State<AppState>) -> Json<DeviceStatus> {
 async fn get_update_status(State(app): State<AppState>) -> Json<UpdateStatus> {
     let in_progress = app.update_in_progress.load(Ordering::SeqCst);
     Json(updater::update_status(&app.config, in_progress))
+}
+
+#[derive(Deserialize)]
+struct UpdateSettingsRequest {
+    auto_update: bool,
+}
+
+#[derive(Serialize)]
+struct UpdateSettingsResponse {
+    success: bool,
+    auto_update: bool,
+}
+
+async fn set_update_settings(
+    State(app): State<AppState>,
+    Json(body): Json<UpdateSettingsRequest>,
+) -> Result<Json<UpdateSettingsResponse>, StatusCode> {
+    let enabled = updater::set_auto_update_enabled(&app.config.persist_dir, body.auto_update)
+        .map_err(|err| {
+            eprintln!("Failed to persist update settings: {}", err);
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+    eprintln!("Set automatic updates to {}", enabled);
+    Ok(Json(UpdateSettingsResponse {
+        success: true,
+        auto_update: enabled,
+    }))
 }
 
 #[derive(Serialize)]

@@ -2,14 +2,22 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="theme-color" content="#121212" />
 <title>PixelHeart</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: #121212; }
   body {
     font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace;
-    background: #121212; color: #f5f5f5; min-height: 100vh;
-    display: flex; justify-content: center; padding: 20px 16px;
+    color: #f5f5f5; min-height: 100vh; min-height: 100dvh;
+    display: flex; justify-content: center;
+    padding: calc(env(safe-area-inset-top) + 20px)
+      calc(env(safe-area-inset-right) + 16px)
+      calc(env(safe-area-inset-bottom) + 28px)
+      calc(env(safe-area-inset-left) + 16px);
   }
   .card {
     width: 100%; max-width: 440px; border: 4px solid #f5f5f5;
@@ -35,13 +43,18 @@
   }
   .btn.sel { border-color: #fff; background: #1a2d1b; box-shadow: inset 6px 0 0 #4CAF50; }
   .btn-primary {
-    width: 100%; padding: 12px; background: #4CAF50; color: #121212;
-    border: 4px solid #f5f5f5; font-size: 18px; font-weight: 700; cursor: pointer;
+    width: 100%; padding: 11px; background: #4CAF50; color: #121212;
+    border: 3px solid #f5f5f5; font-size: 14px; font-weight: 700; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   }
+  .btn-primary:disabled { opacity: .55; cursor: not-allowed; }
   .btn-sec {
-    padding: 8px 12px; background: #121212; color: #f5f5f5;
+    padding: 10px 12px; background: #121212; color: #f5f5f5;
     border: 3px solid #f5f5f5; font-size: 13px; font-weight: 700; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   }
+  .btn-sec.full { width: 100%; }
+  .btn-sec:disabled { opacity: .55; cursor: not-allowed; }
   .btn-danger {
     width: 100%; padding: 11px; background: #121212; color: #ff8a80;
     border: 4px solid #ef5350; font-size: 15px; font-weight: 700; cursor: pointer;
@@ -50,6 +63,13 @@
     width: 100%; padding: 11px; background: #121212; color: #fff;
     border: 4px solid #f5f5f5; font-size: 16px;
   }
+  .chk-row {
+    display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+    background: #181818; border: 2px solid #2e2e2e; cursor: pointer; user-select: none;
+  }
+  .chk-row input { width: 18px; height: 18px; accent-color: #4CAF50; cursor: pointer; }
+  .spin { display: inline-block; animation: sp .9s steps(4, end) infinite; }
+  @keyframes sp { to { transform: rotate(360deg); } }
   .meta { font-size: 13px; color: #aaa; }
   .err { border: 4px solid #ef5350; background: rgba(239,83,80,.14); color: #ff8a80; padding: 10px; font-size: 14px; }
   .divider { height: 4px; background: #2a2a2a; }
@@ -59,16 +79,38 @@
 <div id="root" class="card">Loading PixelHeart...</div>
 <script>
 const SCENES = ["Aquarium", "Bonsai", "Fire", "Snowy Cabin", "Connect"];
+const SPIN_SVG = `<svg class="spin" width="14" height="14" viewBox="0 0 9 9" shape-rendering="crispEdges"><path fill="currentColor" d="M2 1h5v1h1v1H6V2H2v2H1V2h1V1zm5 4h1v2H7v1H2V7H1V6h2v1h4V5z"/></svg>`;
 const root = document.getElementById("root");
-let status = null, state = { on: true, visualization: 0, volume: 0.5 }, nets = [], selSsid = "", msg = "";
+let status = null, state = { on: true, visualization: 0, volume: 0.5 }, nets = [], selSsid = "";
+let autoUpdate = true, updPhase = "idle", availVer = null, pollTimer = null;
 
 async function jfetch(url, opts) {
-  const r = await fetch(url, opts);
+  const r = await fetch(url, Object.assign({ cache: "no-store" }, opts || {}));
   return r.json();
 }
 
+function startUpdatePoll(startVer, targetVer) {
+  if (pollTimer) clearInterval(pollTimer);
+  const startedAt = Date.now();
+  let sawDrop = false;
+  pollTimer = setInterval(async () => {
+    try {
+      const s = await jfetch("/api/1/status?_t=" + Date.now());
+      if (s && s.version && ((startVer && s.version !== startVer) || (targetVer && s.version === targetVer))) {
+        clearInterval(pollTimer);
+        location.reload();
+        return;
+      }
+      if (!sawDrop && Date.now() - startedAt > 30000) {
+        const u = await jfetch("/api/1/update/status?_t=" + Date.now());
+        if (u && !u.in_progress) { clearInterval(pollTimer); updPhase = "error"; renderControl(); }
+      }
+    } catch (_) { sawDrop = true; }
+  }, 1500);
+}
+
 async function load() {
-  status = await jfetch("/api/1/status");
+  status = await jfetch("/api/1/status?_t=" + Date.now());
   if (status.mode === "setup_ap") {
     const s = await jfetch("/api/1/wifi/networks");
     nets = s.networks || [];
@@ -77,8 +119,15 @@ async function load() {
     root.innerHTML = `<div class="hdr"><div class="title">PIXELHEART</div><span class="badge">CONNECTING</span></div>
       <p>Joining <b>${status.ssid}</b>... Watch the LED display for the new QR code.</p>`;
   } else {
-    const p = await jfetch("/api/1/poll-state");
-    if (p.state) state = p.state;
+    const [p, u] = await Promise.all([
+      jfetch("/api/1/poll-state"),
+      jfetch("/api/1/update/status?_t=" + Date.now()).catch(() => null),
+    ]);
+    if (p && p.state) state = p.state;
+    if (u) {
+      if (typeof u.auto_update === "boolean") autoUpdate = u.auto_update;
+      if (u.in_progress) { updPhase = "updating"; startUpdatePoll(u.version || status.version, null); }
+    }
     renderControl();
   }
 }
@@ -108,6 +157,14 @@ function renderSetup(err) {
   };
 }
 
+function updateBtnHtml() {
+  if (updPhase === "available") return `<button class="btn-primary" id="upd">UPDATE NOW${availVer ? " (v"+availVer+")" : ""}</button>`;
+  if (updPhase === "updating") return `<button class="btn-primary" id="upd" disabled>${SPIN_SVG}<span>UPDATING...</span></button>`;
+  if (updPhase === "checking") return `<button class="btn-sec full" id="upd" disabled>${SPIN_SVG}<span>CHECKING...</span></button>`;
+  const lbl = updPhase === "up_to_date" ? "UP TO DATE" : updPhase === "error" ? "UPDATE FAILED — RETRY" : "CHECK FOR SOFTWARE UPDATE";
+  return `<button class="btn-sec full" id="upd">${lbl}</button>`;
+}
+
 function renderControl() {
   root.innerHTML = `
     <div class="hdr"><div class="title">PIXELHEART</div><button class="btn-sec" id="pwr">${state.on ? "ON" : "OFF"}</button></div>
@@ -120,8 +177,8 @@ function renderControl() {
     <div class="row"><span class="meta">VOLUME</span><span id="vval">${Math.round(state.volume*100)}%</span></div>
     <input id="vol" type="range" min="0" max="100" value="${Math.round(state.volume*100)}" />
     <div class="divider"></div>
-    <button class="btn-sec" id="upd">CHECK FOR OTA UPDATE</button>
-    ${msg ? `<div class="meta" style="color:#4CAF50">${msg}</div>` : ""}
+    <label class="chk-row"><input id="autoupd" type="checkbox" ${autoUpdate ? "checked" : ""} /><span>Automatic updates</span></label>
+    ${updateBtnHtml()}
     <button class="btn-danger" id="rst">RESET SETTINGS &amp; FORGET WI-FI</button>`;
   document.getElementById("pwr").onclick = async () => {
     const r = await jfetch("/api/1/toggle-on", { method:"POST", headers:{"Content-Type":"application/json"}, body:"{}" });
@@ -138,10 +195,34 @@ function renderControl() {
     document.getElementById("vval").textContent = Math.round(v*100) + "%";
     await fetch("/api/1/volume", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ volume: v }) });
   };
-  document.getElementById("upd").onclick = async () => {
-    const r = await fetch("/api/1/update/check", { method:"POST" });
-    msg = r.ok ? "Checking R2 for updates..." : "Update check already running.";
-    renderControl();
+  document.getElementById("autoupd").onchange = async (e) => {
+    const prev = autoUpdate; autoUpdate = e.target.checked;
+    try {
+      const r = await fetch("/api/1/update/settings", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({ auto_update: autoUpdate }) });
+      if (!r.ok) throw new Error();
+    } catch (_) { autoUpdate = prev; renderControl(); }
+  };
+  const updBtn = document.getElementById("upd");
+  if (updBtn) updBtn.onclick = async () => {
+    if (updPhase === "available") {
+      const startVer = status.version || "";
+      updPhase = "updating"; renderControl();
+      try {
+        const r = await fetch("/api/1/update/apply", { method:"POST", cache:"no-store" });
+        if (r.ok || r.status === 409) startUpdatePoll(startVer, availVer);
+        else { updPhase = "error"; renderControl(); }
+      } catch (_) { startUpdatePoll(startVer, availVer); }
+    } else {
+      updPhase = "checking"; renderControl();
+      try {
+        const r = await fetch("/api/1/update/check", { method:"POST", cache:"no-store" });
+        if (!r.ok) throw new Error();
+        const d = await r.json();
+        if (d.update_available) { availVer = d.latest_version; updPhase = "available"; }
+        else { availVer = null; updPhase = "up_to_date"; }
+      } catch (_) { updPhase = "error"; }
+      renderControl();
+    }
   };
   document.getElementById("rst").onclick = async () => {
     if (!confirm("Forget Wi-Fi and reset to factory defaults?")) return;

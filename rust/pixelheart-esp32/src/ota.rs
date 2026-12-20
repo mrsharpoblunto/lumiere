@@ -66,7 +66,15 @@ pub struct UpdateStatus {
     pub target: &'static str,
     pub manifest_url: &'static str,
     pub in_progress: bool,
+    pub auto_update: bool,
     pub ota_slot: OtaSlotStatus,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct UpdateCheckResult {
+    pub current_version: String,
+    pub latest_version: String,
+    pub update_available: bool,
 }
 
 pub fn slot_status() -> OtaSlotStatus {
@@ -108,15 +116,35 @@ pub fn slot_status() -> OtaSlotStatus {
     }
 }
 
-pub fn update_status(in_progress: bool) -> UpdateStatus {
+pub fn update_status(in_progress: bool, auto_update: bool) -> UpdateStatus {
     UpdateStatus {
         version: APP_VERSION,
         backend: "esp-ota",
         target: TARGET_TRIPLE,
         manifest_url: MANIFEST_URL,
         in_progress,
+        auto_update,
         ota_slot: slot_status(),
     }
+}
+
+/// Fetches `MANIFEST_URL` and checks whether a newer `xtensa-esp32s3-espidf` firmware
+/// is available without downloading or flashing it.
+pub fn check_available_update() -> Result<UpdateCheckResult, String> {
+    let current_ver = Version::parse(APP_VERSION.trim_start_matches('v'))
+        .map_err(|e| format!("invalid current semver '{}': {}", APP_VERSION, e))?;
+    let manifest = fetch_manifest()?;
+    let latest_ver = Version::parse(manifest.version.trim_start_matches('v'))
+        .map_err(|e| format!("invalid manifest version '{}': {}", manifest.version, e))?;
+
+    let update_available =
+        latest_ver > current_ver && manifest.artifacts.contains_key(TARGET_TRIPLE);
+
+    Ok(UpdateCheckResult {
+        current_version: current_ver.to_string(),
+        latest_version: latest_ver.to_string(),
+        update_available,
+    })
 }
 
 /// Calls `esp_ota_mark_app_valid_cancel_rollback()` once the device has booted cleanly.

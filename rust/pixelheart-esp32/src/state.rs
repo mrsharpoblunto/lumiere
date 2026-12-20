@@ -3,7 +3,7 @@
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
 use log::warn;
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 const NVS_NAMESPACE: &str = "pixelheart";
@@ -85,6 +85,7 @@ pub struct SharedState {
     pub nvs: Mutex<EspNvs<NvsDefault>>,
     pub wifi_cmd_tx: Mutex<std::sync::mpsc::Sender<WifiCommand>>,
     pub update_in_progress: Arc<AtomicBool>,
+    pub auto_update: AtomicBool,
 }
 
 impl SharedState {
@@ -95,6 +96,7 @@ impl SharedState {
     ) -> anyhow::Result<Arc<Self>> {
         let nvs = EspNvs::new(nvs_part, NVS_NAMESPACE, true)?;
         let viz = load_viz_state(&nvs);
+        let auto_update = nvs.get_u8("auto_upd").ok().flatten().map(|v| v != 0).unwrap_or(true);
         let ap_ssid = format!("pixelheart_{}", uid);
 
         Ok(Arc::new(Self {
@@ -110,6 +112,7 @@ impl SharedState {
             nvs: Mutex::new(nvs),
             wifi_cmd_tx: Mutex::new(wifi_cmd_tx),
             update_in_progress: Arc::new(AtomicBool::new(false)),
+            auto_update: AtomicBool::new(auto_update),
         }))
     }
 
@@ -147,13 +150,25 @@ impl SharedState {
         let _ = nvs.set_u8("viz_vol", (state.volume.clamp(0.0, 1.0) * 100.0).round() as u8);
     }
 
+    pub fn is_auto_update_enabled(&self) -> bool {
+        self.auto_update.load(Ordering::SeqCst)
+    }
+
+    pub fn set_auto_update_enabled(&self, enabled: bool) {
+        self.auto_update.store(enabled, Ordering::SeqCst);
+        let nvs = self.nvs.lock().unwrap();
+        let _ = nvs.set_u8("auto_upd", u8::from(enabled));
+    }
+
     pub fn clear_nvs_factory(&self) {
+        self.auto_update.store(true, Ordering::SeqCst);
         let mut nvs = self.nvs.lock().unwrap();
         let _ = nvs.remove("wifi_ssid");
         let _ = nvs.remove("wifi_pass");
         let _ = nvs.remove("viz_idx");
         let _ = nvs.remove("viz_on");
         let _ = nvs.remove("viz_vol");
+        let _ = nvs.remove("auto_upd");
     }
 
     pub fn status(&self) -> DeviceStatus {
@@ -191,7 +206,7 @@ impl SharedState {
 fn load_viz_state(nvs: &EspNvs<NvsDefault>) -> VizState {
     let mut state = VizState::default();
     if let Ok(Some(idx)) = nvs.get_u8("viz_idx") {
-        state.visualization = (idx as usize).min(3);
+        state.visualization = (idx as usize).min(4);
     }
     if let Ok(Some(on)) = nvs.get_u8("viz_on") {
         state.on = on != 0;
