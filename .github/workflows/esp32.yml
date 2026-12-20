@@ -15,6 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: espressif/idf-rust:esp32s3_latest
+      options: --user root
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -23,14 +24,14 @@ jobs:
         shell: bash
         env:
           PIXELHEART_VERSION: "0.0.0-ci"
+          RUSTUP_HOME: /home/esp/.rustup
+          CARGO_HOME: /home/esp/.cargo
         run: |
           set -euo pipefail
           if [ -f /home/esp/export-esp.sh ]; then
             . /home/esp/export-esp.sh
-          elif [ -f "$HOME/export-esp.sh" ]; then
-            . "$HOME/export-esp.sh"
           fi
-          export PATH="/home/esp/.cargo/bin:$HOME/.cargo/bin:$PATH"
+          export PATH="/home/esp/.cargo/bin:$PATH"
 
           cd rust/pixelheart-esp32
           cargo build --release

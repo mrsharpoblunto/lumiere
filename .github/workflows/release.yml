@@ -190,6 +190,7 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: espressif/idf-rust:esp32s3_latest
+      options: --user root
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -199,14 +200,14 @@ jobs:
         env:
           PIXELHEART_VERSION: ${{ needs.meta.outputs.version }}
           PIXELHEART_RELEASE_PUBKEY: ${{ vars.PIXELHEART_RELEASE_PUBKEY }}
+          RUSTUP_HOME: /home/esp/.rustup
+          CARGO_HOME: /home/esp/.cargo
         run: |
           set -euo pipefail
           if [ -f /home/esp/export-esp.sh ]; then
             . /home/esp/export-esp.sh
-          elif [ -f "$HOME/export-esp.sh" ]; then
-            . "$HOME/export-esp.sh"
           fi
-          export PATH="/home/esp/.cargo/bin:$HOME/.cargo/bin:$PATH"
+          export PATH="/home/esp/.cargo/bin:$PATH"
 
           VERSION="${{ needs.meta.outputs.version }}"
           OTA_BIN="pixelheart-${VERSION}-esp32s3-ota.bin"
