@@ -1,4 +1,4 @@
-// The Worker that serves the browser build of Lumiere at pixelheart.io.
+// The Worker that serves the browser build of PixelHeart at pixelheart.io.
 // It only has static assets, so requests are free and do not run Worker code.
 {
   "$schema": "node_modules/wrangler/config-schema.json",

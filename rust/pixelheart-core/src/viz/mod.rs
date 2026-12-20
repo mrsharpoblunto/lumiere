@@ -46,7 +46,7 @@ pub trait Visualization {
     fn set_debug_param(&mut self, _name: &str, _value: f64) {}
 }
 
-/// Creates the canonical ordered list of Lumiere visualizations:
+/// Creates the canonical ordered list of PixelHeart visualizations:
 /// 0 = Aquarium, 1 = Bonsai, 2 = Fire, 3 = Snowy Cabin.
 pub fn create_visualizations(
     width: usize,
