@@ -145,6 +145,30 @@ function PixelRefreshIcon({ spinning = false }: { spinning?: boolean }) {
   );
 }
 
+function PixelCloseIcon() {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 8 8"
+      shapeRendering="crispEdges"
+      aria-hidden="true"
+    >
+      <rect x="0" y="0" width="2" height="1" fill="currentColor" />
+      <rect x="6" y="0" width="2" height="1" fill="currentColor" />
+      <rect x="1" y="1" width="2" height="1" fill="currentColor" />
+      <rect x="5" y="1" width="2" height="1" fill="currentColor" />
+      <rect x="2" y="2" width="4" height="1" fill="currentColor" />
+      <rect x="3" y="3" width="2" height="2" fill="currentColor" />
+      <rect x="2" y="5" width="4" height="1" fill="currentColor" />
+      <rect x="1" y="6" width="2" height="1" fill="currentColor" />
+      <rect x="5" y="6" width="2" height="1" fill="currentColor" />
+      <rect x="0" y="7" width="2" height="1" fill="currentColor" />
+      <rect x="6" y="7" width="2" height="1" fill="currentColor" />
+    </svg>
+  );
+}
+
 function SignalBars({ signal }: { signal: number }) {
   const bars = signal >= 75 ? 4 : signal >= 50 ? 3 : signal >= 25 ? 2 : 1;
   return (
@@ -599,7 +623,7 @@ function SettingsModal({
             onClick={onClose}
             aria-label="Close settings"
           >
-            x
+            <PixelCloseIcon />
           </button>
         </div>
 
@@ -1571,12 +1595,10 @@ function App() {
           appearance: none;
           width: 36px;
           height: 36px;
+          padding: 0;
           background: #121212;
           border: 3px solid #f5f5f5;
           color: #f5f5f5;
-          font-family: inherit;
-          font-size: 24px;
-          line-height: 1;
           cursor: pointer;
           display: flex;
           align-items: center;
