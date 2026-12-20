@@ -1,5 +1,6 @@
 use crate::audio::AudioPlayer;
-use crate::qr::{render_connecting_screen, render_qr_screen, QrBadge};
+use crate::qr::{render_connect_screen, render_connecting_screen, render_qr_screen, QrBadge};
+use crate::wifi::{detect_local_ipv4, format_http_url};
 use pixelheart_core::backbuffer::Backbuffer;
 use pixelheart_core::viz::{create_visualizations, FrameContext, Visualization};
 use pixelheart_core::{MATRIX_HEIGHT, MATRIX_WIDTH};
@@ -20,6 +21,7 @@ pub enum MatrixDisplayMode {
 pub enum MatrixCmd {
     SetState { visualization: usize, on: bool },
     SetDisplayMode(MatrixDisplayMode),
+    SetConnectUrl(String),
     Identify,
     Shutdown,
 }
@@ -36,6 +38,10 @@ impl MatrixHandle {
 
     pub fn set_display_mode(&self, mode: MatrixDisplayMode) {
         let _ = self.tx.send(MatrixCmd::SetDisplayMode(mode));
+    }
+
+    pub fn set_connect_url(&self, url: String) {
+        let _ = self.tx.send(MatrixCmd::SetConnectUrl(url));
     }
 
     pub fn identify(&self) {
@@ -233,6 +239,9 @@ struct RenderWorker {
     visualization: usize,
     on: bool,
     display_mode: MatrixDisplayMode,
+    http_port: u16,
+    explicit_connect_url: Option<String>,
+    resolved_connect_url: String,
     overlay_tick: u64,
     last_queued_audio: Option<&'static str>,
     latitude: f64,
@@ -241,12 +250,34 @@ struct RenderWorker {
 }
 
 impl RenderWorker {
+    fn connect_viz_index(&self) -> usize {
+        self.visualizations.len()
+    }
+
+    fn is_connect_viz(&self) -> bool {
+        self.visualization == self.connect_viz_index()
+    }
+
+    fn refresh_connect_url(&mut self) {
+        if let Some(ref url) = self.explicit_connect_url {
+            self.resolved_connect_url = url.clone();
+            return;
+        }
+        let host = detect_local_ipv4().unwrap_or_else(|| "pixelheart.local".into());
+        self.resolved_connect_url = format_http_url(&host, self.http_port);
+    }
+
+    fn set_connect_url(&mut self, url: String) {
+        self.resolved_connect_url = url.clone();
+        self.explicit_connect_url = Some(url);
+    }
+
     fn is_active(&self) -> bool {
         self.display_mode != MatrixDisplayMode::Normal || self.on
     }
 
     fn sync_audio_for_normal(&mut self, force_restart: bool) {
-        if self.display_mode != MatrixDisplayMode::Normal || !self.on {
+        if self.display_mode != MatrixDisplayMode::Normal || !self.on || self.is_connect_viz() {
             self.last_queued_audio = None;
             self.audio.stop();
             return;
@@ -266,13 +297,15 @@ impl RenderWorker {
     fn apply_state(&mut self, visualization: usize, on: bool) {
         let prev_on = self.on;
         let prev_viz = self.visualization;
-        let clamped = if self.visualizations.is_empty() {
-            0
-        } else {
-            visualization.min(self.visualizations.len() - 1)
-        };
+        // Allow indices 0..visualizations.len() for scenes plus `visualizations.len()` for "Connect".
+        let clamped = visualization.min(self.connect_viz_index());
         self.visualization = clamped;
         self.on = on;
+
+        if self.is_connect_viz() && (!prev_on || prev_viz != self.visualization) {
+            self.refresh_connect_url();
+            self.overlay_tick = 0;
+        }
 
         if self.display_mode == MatrixDisplayMode::Normal {
             if !self.on {
@@ -357,6 +390,16 @@ impl RenderWorker {
                 self.output.present(self.backbuffer.rgb_buffer());
             }
             MatrixDisplayMode::Normal => {
+                if self.is_connect_viz() {
+                    render_connect_screen(
+                        &mut self.backbuffer,
+                        &self.resolved_connect_url,
+                        self.overlay_tick,
+                    );
+                    self.overlay_tick = self.overlay_tick.wrapping_add(1);
+                    self.output.present(self.backbuffer.rgb_buffer());
+                    return;
+                }
                 let ctx = FrameContext {
                     dt_ms,
                     unix_ms: unix_time_ms(),
@@ -386,6 +429,7 @@ pub fn spawn_matrix_thread(
     latitude: f64,
     longitude: f64,
     fps: u32,
+    http_port: u16,
     audio: AudioPlayer,
     identifying: Arc<AtomicBool>,
 ) -> Result<(MatrixHandle, thread::JoinHandle<()>), String> {
@@ -414,6 +458,8 @@ pub fn spawn_matrix_thread(
                 .map(|d| d.as_nanos() as u64)
                 .unwrap_or(0x1234_5678);
 
+            let initial_host =
+                detect_local_ipv4().unwrap_or_else(|| "pixelheart.local".into());
             let mut worker = RenderWorker {
                 output,
                 backbuffer: Backbuffer::new(w, h),
@@ -423,6 +469,9 @@ pub fn spawn_matrix_thread(
                 visualization: 0,
                 on: false,
                 display_mode: MatrixDisplayMode::Normal,
+                http_port,
+                explicit_connect_url: None,
+                resolved_connect_url: format_http_url(&initial_host, http_port),
                 overlay_tick: 0,
                 last_queued_audio: None,
                 latitude,
@@ -446,6 +495,9 @@ pub fn spawn_matrix_thread(
                             last_frame = Instant::now();
                             next_frame = last_frame;
                         }
+                        Ok(MatrixCmd::SetConnectUrl(url)) => {
+                            worker.set_connect_url(url);
+                        }
                         Ok(MatrixCmd::Identify) => {
                             worker.run_identify();
                             last_frame = Instant::now();
@@ -464,6 +516,9 @@ pub fn spawn_matrix_thread(
                         }
                         Ok(MatrixCmd::SetDisplayMode(mode)) => {
                             worker.apply_display_mode(mode);
+                        }
+                        Ok(MatrixCmd::SetConnectUrl(url)) => {
+                            worker.set_connect_url(url);
                         }
                         Ok(MatrixCmd::Identify) => {
                             worker.run_identify();
@@ -500,6 +555,9 @@ pub fn spawn_matrix_thread(
                         Ok(MatrixCmd::SetDisplayMode(mode)) => {
                             worker.apply_display_mode(mode);
                         }
+                        Ok(MatrixCmd::SetConnectUrl(url)) => {
+                            worker.set_connect_url(url);
+                        }
                         Ok(MatrixCmd::Identify) => {
                             worker.run_identify();
                             last_frame = Instant::now();
@@ -528,5 +586,75 @@ pub fn spawn_matrix_thread(
             let _ = join.join();
             Err("matrix thread exited unexpectedly during initialization".into())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    struct CaptureOutput {
+        width: usize,
+        height: usize,
+        last_frame: Vec<u8>,
+    }
+
+    impl LedOutput for CaptureOutput {
+        fn width(&self) -> usize {
+            self.width
+        }
+        fn height(&self) -> usize {
+            self.height
+        }
+        fn present(&mut self, rgb: &[u8]) {
+            self.last_frame = rgb.to_vec();
+        }
+        fn fill(&mut self, _r: u8, _g: u8, _b: u8) {}
+        fn clear(&mut self) {
+            self.last_frame.clear();
+        }
+    }
+
+    #[test]
+    fn connect_visualization_renders_web_ui_qr_at_index_4() {
+        let output = CaptureOutput {
+            width: MATRIX_WIDTH,
+            height: MATRIX_HEIGHT,
+            last_frame: Vec::new(),
+        };
+        let audio = AudioPlayer::new(0.5, PathBuf::from("."), "true".into(), "true".into());
+        let mut worker = RenderWorker {
+            output: Box::new(output),
+            backbuffer: Backbuffer::new(MATRIX_WIDTH, MATRIX_HEIGHT),
+            visualizations: create_visualizations(MATRIX_WIDTH, MATRIX_HEIGHT, 42),
+            audio,
+            identifying: Arc::new(AtomicBool::new(false)),
+            visualization: 0,
+            on: false,
+            display_mode: MatrixDisplayMode::Normal,
+            http_port: 80,
+            explicit_connect_url: Some("http://192.168.0.6".into()),
+            resolved_connect_url: "http://192.168.0.6".into(),
+            overlay_tick: 0,
+            last_queued_audio: None,
+            latitude: 37.563,
+            longitude: -122.3255,
+            frame_duration: Duration::from_millis(33),
+        };
+
+        assert_eq!(worker.connect_viz_index(), 4);
+        worker.apply_state(4, true);
+        assert!(worker.is_connect_viz());
+        worker.render_frame(33.3);
+
+        // Compare against directly rendering the expected QR screen for tick 0.
+        let mut expected = Backbuffer::new(MATRIX_WIDTH, MATRIX_HEIGHT);
+        render_connect_screen(&mut expected, "http://192.168.0.6", 0);
+        assert_eq!(worker.backbuffer.rgb_buffer(), expected.rgb_buffer());
+
+        // Out-of-range indices clamp to Connect (4) rather than panicking.
+        worker.apply_state(99, true);
+        assert_eq!(worker.visualization, 4);
     }
 }

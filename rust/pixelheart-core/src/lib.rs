@@ -5,6 +5,7 @@ pub mod assets {
 pub mod backbuffer;
 pub mod flow_grid;
 pub mod helpers;
+pub mod qr;
 pub mod suncalc;
 pub mod viz;
 

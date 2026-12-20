@@ -1,4 +1,5 @@
 import initWasm, {
+  WasmConnectVisualization,
   WasmVisualization,
   visualization_count,
 } from "../wasm/pixelheart_wasm.js";
@@ -109,4 +110,32 @@ export async function loadVisualizations(
   }
 
   return result;
+}
+
+/**
+ * Loads the "Connect" Web UI QR code visualization (non-www device builds only).
+ */
+export async function loadConnectVisualization(
+  url: string,
+  width: number,
+  height: number
+): Promise<IVisualization> {
+  await ensureWasmReady();
+
+  const wasmConnect = new WasmConnectVisualization(url, width, height);
+  return {
+    name: "Connect",
+    volume: 0,
+    render: (
+      rgbaOut: Uint8Array,
+      _audioPlayer: IAudioPlayer,
+      _locationService: ILocationService,
+      dt: number
+    ) => {
+      wasmConnect.tick(dt, rgbaOut);
+    },
+    free: () => {
+      wasmConnect.free();
+    },
+  };
 }

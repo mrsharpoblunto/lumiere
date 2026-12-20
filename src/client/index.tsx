@@ -1,5 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
+import { MATRIX_HEIGHT, MATRIX_WIDTH } from "../shared/config.ts";
+import { loadConnectVisualization } from "../shared/viz/index.ts";
 import { IVisualization } from "../shared/viz/visualization-type.ts";
 import { Visualization, useVisualizations } from "../www/visualizations.tsx";
 
@@ -999,6 +1001,52 @@ function VisualizationItem({
   );
 }
 
+function resolveConnectUrl(status: DeviceStatus): string {
+  const ip =
+    status.mode === "running" || status.mode === "connected_qr"
+      ? status.ip
+      : null;
+  if (ip) {
+    const port = window.location.port;
+    const isHttps = window.location.protocol === "https:";
+    const defaultPort = isHttps ? "443" : "80";
+    const portSuffix = port && port !== defaultPort ? `:${port}` : "";
+    return `${window.location.protocol}//${ip}${portSuffix}`;
+  }
+  return window.location.origin;
+}
+
+function useConnectVisualization(url: string): IVisualization | null {
+  const [connectViz, setConnectViz] = React.useState<IVisualization | null>(
+    null
+  );
+
+  React.useEffect(() => {
+    let cancelled = false;
+    let created: IVisualization | null = null;
+
+    loadConnectVisualization(url, MATRIX_WIDTH, MATRIX_HEIGHT)
+      .then((viz) => {
+        if (cancelled) {
+          viz.free?.();
+          return;
+        }
+        created = viz;
+        setConnectViz(viz);
+      })
+      .catch((err) => {
+        console.error("Failed to initialize Connect QR visualization:", err);
+      });
+
+    return () => {
+      cancelled = true;
+      created?.free?.();
+    };
+  }, [url]);
+
+  return connectViz;
+}
+
 function VisualizationList({
   status,
   onFactoryResetStarted,
@@ -1009,6 +1057,12 @@ function VisualizationList({
   const [state, updateState] = useRemoteState();
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const visualizations = useVisualizations();
+  const connectUrl = resolveConnectUrl(status);
+  const connectViz = useConnectVisualization(connectUrl);
+  const allVisualizations = React.useMemo(
+    () => (connectViz ? [...visualizations, connectViz] : visualizations),
+    [visualizations, connectViz]
+  );
 
   const handleToggleOn = () => setOn(!state.on, updateState);
   const handleSelect = (v: number) => selectVisualization(v, updateState);
@@ -1035,7 +1089,7 @@ function VisualizationList({
         <PixelGearIcon />
       </button>
       <div className="visualization-list">
-        {visualizations.map((v, index) => (
+        {allVisualizations.map((v, index) => (
           <VisualizationItem
             key={v.name}
             onClick={() => handleSelect(index)}

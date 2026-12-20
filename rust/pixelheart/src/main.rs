@@ -136,6 +136,7 @@ async fn run_server() {
         cfg.latitude,
         cfg.longitude,
         cfg.fps,
+        cfg.port,
         audio.clone(),
         Arc::clone(&identifying),
     )

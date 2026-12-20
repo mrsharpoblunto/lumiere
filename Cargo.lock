@@ -2116,7 +2116,6 @@ dependencies = [
  "hex",
  "libc",
  "pixelheart-core",
- "qrcode",
  "rand 0.8.8",
  "rpi-led-matrix",
  "rpi-led-matrix-sys",
@@ -2135,6 +2134,7 @@ name = "pixelheart-core"
 version = "1.0.0"
 dependencies = [
  "png",
+ "qrcode",
 ]
 
 [[package]]

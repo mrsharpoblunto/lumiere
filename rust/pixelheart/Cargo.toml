@@ -26,7 +26,6 @@ hap = { package = "edgelink-hap", version = "0.1.1" }
 hex = "0.4"
 libc = "0.2"
 pixelheart-core = { path = "../pixelheart-core" }
-qrcode = { version = "0.15", default-features = false, features = ["std"] }
 rand = "0.8"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 semver = "1"
