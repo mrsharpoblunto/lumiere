@@ -115,9 +115,20 @@ mod pi_matrix {
             opts.set_pwm_dither_bits(0);
             opts.set_refresh_rate(false);
 
-            let mut rt_opts = LedRuntimeOptions::new();
-            rt_opts.set_drop_privileges(false);
-            rt_opts.set_gpio_slowdown(3);
+            // Work around an upstream bug in rpi-led-matrix 0.4.0 where
+            // `LedRuntimeOptions::set_drop_privileges(false)` writes `0` instead of `-1`.
+            // In `led-matrix-c.cc`, `if (rt_opts->drop_privileges)` skips `0` and leaves
+            // the C++ default (`1`), causing the library to drop root to `daemon` before
+            // PixelHeart can drop privileges to `pi`.
+            let raw_rt = rpi_led_matrix_sys::CLedRuntimeOptions {
+                gpio_slowdown: 3,
+                daemon: -1,
+                drop_privileges: -1,
+                do_gpio_init: true,
+            };
+            // SAFETY: `LedRuntimeOptions` is a single-field newtype wrapping `CLedRuntimeOptions`
+            // in rpi-led-matrix 0.4.0 (size checked at compile time by `transmute`).
+            let rt_opts: LedRuntimeOptions = unsafe { std::mem::transmute(raw_rt) };
 
             let matrix = LedMatrix::new(Some(opts), Some(rt_opts)).map_err(|e| e.to_string())?;
             let canvas = matrix.offscreen_canvas();
