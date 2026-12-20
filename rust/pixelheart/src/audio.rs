@@ -4,6 +4,21 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread;
 use std::time::Duration;
 
+/// Converts a visualization loudness (`0..=100`) and master slider (`0.0..=1.0`) into
+/// an `amixer`/`PipeWire` percentage (`0..=100`).
+///
+/// PipeWire / PulseAudio applies a cubic perceptual volume curve (`gain = (pct/100)^3`,
+/// i.e. `15% ≈ -50 dB` and `7% ≈ -69 dB`), which makes linear percentages nearly silent
+/// until the slider approaches 100%. Applying the inverse cube root maps the slider
+/// smoothly across the full audible range while preserving each scene's relative balance.
+pub fn compute_mixer_percent(viz_vol: f64, master: f64) -> u32 {
+    let linear = ((viz_vol.clamp(0.0, 100.0) / 100.0) * master.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+    if linear <= 0.0001 {
+        return 0;
+    }
+    (linear.cbrt() * 100.0).round().clamp(1.0, 100.0) as u32
+}
+
 enum AudioCmd {
     Play(String),
     Queue(String),
@@ -37,14 +52,14 @@ impl AudioPlayer {
                 let mut master_vol: f64 = master_volume.clamp(0.0, 1.0);
 
                 let set_system_volume = |vol: f64, master: f64, vol_cmd: &str| {
-                    let adjusted = (vol * master).clamp(0.0, 100.0);
+                    let pct = compute_mixer_percent(vol, master);
                     let mut parts = vol_cmd.split_whitespace();
                     if let Some(program) = parts.next() {
                         let mut cmd = Command::new(program);
                         for arg in parts {
                             cmd.arg(arg);
                         }
-                        cmd.arg(format!("{}%", adjusted.round() as u32));
+                        cmd.arg(format!("{}%", pct));
                         cmd.stdout(Stdio::null()).stderr(Stdio::null());
                         if let Err(err) = cmd.spawn().and_then(|mut c| c.wait()) {
                             if err.kind() != std::io::ErrorKind::NotFound {
@@ -172,5 +187,34 @@ impl AudioPlayer {
 
     pub fn shutdown(&self) {
         let _ = self.tx.send(AudioCmd::Shutdown);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn perceptual_volume_curve_stays_audible_and_monotonic() {
+        assert_eq!(compute_mixer_percent(30.0, 0.0), 0);
+        assert_eq!(compute_mixer_percent(0.0, 1.0), 0);
+
+        // Fire (30): 10% -> 31% (-30 dB), 50% -> 53% (-16.5 dB), 100% -> 67% (-10.4 dB)
+        let f10 = compute_mixer_percent(30.0, 0.1);
+        let f50 = compute_mixer_percent(30.0, 0.5);
+        let f100 = compute_mixer_percent(30.0, 1.0);
+        assert_eq!(f10, 31);
+        assert_eq!(f50, 53);
+        assert_eq!(f100, 67);
+        assert!(f10 < f50 && f50 < f100);
+
+        // Snowy Cabin / Bonsai (12): 10% -> 23%, 50% -> 39%, 100% -> 49%
+        assert_eq!(compute_mixer_percent(12.0, 0.1), 23);
+        assert_eq!(compute_mixer_percent(12.0, 0.5), 39);
+        assert_eq!(compute_mixer_percent(12.0, 1.0), 49);
+
+        // Clamping safety
+        assert_eq!(compute_mixer_percent(100.0, 2.0), 100);
+        assert_eq!(compute_mixer_percent(30.0, -0.5), 0);
     }
 }

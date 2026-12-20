@@ -1,7 +1,7 @@
 [Unit]
 Description=PixelHeart LED Matrix Appliance
-After=network-online.target NetworkManager.service sound.target
-Wants=NetworkManager.service
+After=network-online.target NetworkManager.service sound.target user@1000.service
+Wants=NetworkManager.service user@1000.service
 
 [Service]
 Type=simple
