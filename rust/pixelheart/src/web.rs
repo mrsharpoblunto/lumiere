@@ -29,7 +29,9 @@ pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/api/1/status", get(get_status))
         .route("/api/1/update/status", get(get_update_status))
-        .route("/api/1/update/check", post(trigger_update_check))
+        .route("/api/1/update/check", post(check_update))
+        .route("/api/1/update/apply", post(apply_update))
+        .route("/api/1/update/settings", post(set_update_settings))
         .route("/api/1/wifi/networks", get(get_wifi_networks))
         .route("/api/1/wifi/rescan", post(trigger_wifi_rescan))
         .route("/api/1/wifi/connect", post(connect_wifi))
@@ -59,13 +61,63 @@ async fn get_update_status(State(app): State<AppState>) -> Json<UpdateStatus> {
     Json(updater::update_status(&app.config, in_progress))
 }
 
+#[derive(Deserialize)]
+struct UpdateSettingsRequest {
+    auto_update: bool,
+}
+
+#[derive(Serialize)]
+struct UpdateSettingsResponse {
+    success: bool,
+    auto_update: bool,
+}
+
+async fn set_update_settings(
+    State(app): State<AppState>,
+    Json(body): Json<UpdateSettingsRequest>,
+) -> Result<Json<UpdateSettingsResponse>, StatusCode> {
+    let enabled = updater::set_auto_update_enabled(&app.config.persist_dir, body.auto_update)
+        .map_err(|err| {
+            eprintln!("Failed to persist update settings: {}", err);
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?;
+    eprintln!("Set automatic updates to {}", enabled);
+    Ok(Json(UpdateSettingsResponse {
+        success: true,
+        auto_update: enabled,
+    }))
+}
+
+#[derive(Serialize)]
+struct UpdateErrorResponse {
+    error: String,
+}
+
+async fn check_update(State(app): State<AppState>) -> Response {
+    let cfg = app.config.clone();
+    match tokio::task::spawn_blocking(move || updater::check_available_update(&cfg)).await {
+        Ok(Ok(result)) => (StatusCode::OK, Json(result)).into_response(),
+        Ok(Err(err)) => {
+            eprintln!("Update check failed: {}", err);
+            (StatusCode::BAD_GATEWAY, Json(UpdateErrorResponse { error: err })).into_response()
+        }
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(UpdateErrorResponse {
+                error: err.to_string(),
+            }),
+        )
+            .into_response(),
+    }
+}
+
 #[derive(Serialize)]
 struct TriggerUpdateResponse {
     started: bool,
     backend: &'static str,
 }
 
-async fn trigger_update_check(
+async fn apply_update(
     State(app): State<AppState>,
 ) -> (StatusCode, Json<TriggerUpdateResponse>) {
     let backend = if cfg!(feature = "esp-ota") {
@@ -89,7 +141,7 @@ async fn trigger_update_check(
         let res = updater::cmd_check_update(&cfg, true);
         flag.store(false, Ordering::SeqCst);
         if let Err(err) = res {
-            eprintln!("On-demand update check failed: {}", err);
+            eprintln!("On-demand update apply failed: {}", err);
         }
     });
 

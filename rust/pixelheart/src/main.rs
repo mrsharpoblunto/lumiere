@@ -37,6 +37,11 @@ fn main() {
             "check-update" => {
                 let cfg = AppConfig::from_env();
                 let no_restart = args.iter().any(|a| a == "--no-restart");
+                let force = args.iter().any(|a| a == "--force");
+                if !force && !updater::is_auto_update_enabled(&cfg.persist_dir) {
+                    eprintln!("Automatic updates are disabled; skipping scheduled update check.");
+                    return;
+                }
                 if let Err(err) = updater::cmd_check_update(&cfg, !no_restart) {
                     eprintln!("Update check failed: {}", err);
                     std::process::exit(1);
@@ -242,7 +247,10 @@ async fn run_server() {
                         prov.status().mode,
                         DeviceMode::ConnectedQr { .. } | DeviceMode::Running { .. }
                     );
-                    if online && !upd_flag.swap(true, Ordering::SeqCst) {
+                    if online
+                        && updater::is_auto_update_enabled(&commit_cfg.persist_dir)
+                        && !upd_flag.swap(true, Ordering::SeqCst)
+                    {
                         let check_cfg = commit_cfg.clone();
                         let flag_clone = Arc::clone(&upd_flag);
                         let _ = tokio::task::spawn_blocking(move || {

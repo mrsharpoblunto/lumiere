@@ -60,6 +60,43 @@ struct BadVersions {
     versions: BTreeSet<String>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct UpdateSettings {
+    auto_update: bool,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self { auto_update: true }
+    }
+}
+
+pub fn is_auto_update_enabled(persist_dir: &Path) -> bool {
+    let path = persist_dir.join("update_settings.json");
+    fs::read_to_string(&path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<UpdateSettings>(&s).ok())
+        .map(|s| s.auto_update)
+        .unwrap_or(true)
+}
+
+pub fn set_auto_update_enabled(persist_dir: &Path, enabled: bool) -> Result<bool, String> {
+    let path = persist_dir.join("update_settings.json");
+    let settings = UpdateSettings {
+        auto_update: enabled,
+    };
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("failed to create dir {}: {}", parent.display(), e))?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let json = serde_json::to_string_pretty(&settings)
+        .map_err(|e| format!("json serialize failed: {}", e))?;
+    fs::write(&tmp, json).map_err(|e| format!("write failed: {}", e))?;
+    fs::rename(&tmp, &path).map_err(|e| format!("rename failed: {}", e))?;
+    Ok(enabled)
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct UpdateStatus {
     pub version: &'static str,
@@ -67,8 +104,16 @@ pub struct UpdateStatus {
     pub target: String,
     pub manifest_url: String,
     pub in_progress: bool,
+    pub auto_update: bool,
     #[cfg(feature = "esp-ota")]
     pub ota_slot: crate::esp_ota::OtaSlotStatus,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct UpdateCheckResult {
+    pub current_version: String,
+    pub latest_version: String,
+    pub update_available: bool,
 }
 
 pub fn current_target_triple() -> &'static str {
@@ -121,6 +166,7 @@ pub fn update_status(cfg: &AppConfig, in_progress: bool) -> UpdateStatus {
         target,
         manifest_url: cfg.update_manifest_url.clone(),
         in_progress,
+        auto_update: is_auto_update_enabled(&cfg.persist_dir),
         #[cfg(feature = "esp-ota")]
         ota_slot: crate::esp_ota::slot_status(cfg),
     }
@@ -239,6 +285,48 @@ pub fn commit_healthy_boot(cfg: &AppConfig) {
         let _ = fs::remove_file(&pending_path);
         prune_old_releases(&cfg.install_dir);
     }
+}
+
+fn evaluate_manifest(
+    current_ver_str: &str,
+    manifest: &ReleaseManifest,
+    target: &str,
+    bad: &BadVersions,
+) -> Result<UpdateCheckResult, String> {
+    let current_ver = Version::parse(current_ver_str.trim_start_matches('v'))
+        .map_err(|e| format!("invalid current semver '{}': {}", current_ver_str, e))?;
+    let latest_ver = Version::parse(manifest.version.trim_start_matches('v'))
+        .map_err(|e| format!("invalid manifest version '{}': {}", manifest.version, e))?;
+
+    let update_available = latest_ver > current_ver
+        && !bad.versions.contains(&manifest.version)
+        && manifest.artifacts.contains_key(target);
+
+    Ok(UpdateCheckResult {
+        current_version: current_ver.to_string(),
+        latest_version: latest_ver.to_string(),
+        update_available,
+    })
+}
+
+/// Fetches `manifest_url` and checks whether a newer release artifact is available for this target,
+/// without downloading or installing it.
+pub fn check_available_update(cfg: &AppConfig) -> Result<UpdateCheckResult, String> {
+    let mut resp = ureq::get(&cfg.update_manifest_url)
+        .call()
+        .map_err(|e| format!("failed to fetch manifest {}: {}", cfg.update_manifest_url, e))?;
+    let manifest: ReleaseManifest = resp
+        .body_mut()
+        .read_json()
+        .map_err(|e| format!("failed to parse manifest JSON: {}", e))?;
+
+    let bad = load_bad_versions(&cfg.persist_dir);
+    let target = cfg
+        .update_target
+        .as_deref()
+        .unwrap_or(current_target_triple());
+
+    evaluate_manifest(APP_VERSION, &manifest, target, &bad)
 }
 
 /// Checks `manifest_url`, downloads + verifies any newer release, installs it via the
@@ -639,6 +727,61 @@ mod tests {
         );
         assert!(load_bad_versions(&persist_dir).versions.contains("1.1.0"));
         assert!(!persist_dir.join("pending_update.json").exists());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn evaluate_manifest_detects_available_up_to_date_and_bad_versions() {
+        let mut artifacts = BTreeMap::new();
+        artifacts.insert(
+            "aarch64-unknown-linux-gnu".into(),
+            ArtifactEntry {
+                url: "https://releases.pixelheart.io/v1.2.0/pi.tar.gz".into(),
+                sha256: "deadbeef".into(),
+                ed25519_sig: None,
+            },
+        );
+        let manifest = ReleaseManifest {
+            version: "1.2.0".into(),
+            artifacts,
+        };
+        let empty_bad = BadVersions::default();
+
+        // Newer version available for matching target
+        let res = evaluate_manifest("1.1.0", &manifest, "aarch64-unknown-linux-gnu", &empty_bad)
+            .unwrap();
+        assert!(res.update_available);
+        assert_eq!(res.current_version, "1.1.0");
+        assert_eq!(res.latest_version, "1.2.0");
+
+        // Already up to date
+        let res = evaluate_manifest("1.2.0", &manifest, "aarch64-unknown-linux-gnu", &empty_bad)
+            .unwrap();
+        assert!(!res.update_available);
+
+        // Missing artifact for target
+        let res = evaluate_manifest("1.1.0", &manifest, "armv7-unknown-linux-gnueabihf", &empty_bad)
+            .unwrap();
+        assert!(!res.update_available);
+
+        // Previously failed version skipped
+        let mut bad = BadVersions::default();
+        bad.versions.insert("1.2.0".into());
+        let res = evaluate_manifest("1.1.0", &manifest, "aarch64-unknown-linux-gnu", &bad).unwrap();
+        assert!(!res.update_available);
+    }
+
+    #[test]
+    fn auto_update_setting_defaults_true_and_persists() {
+        let tmp = std::env::temp_dir().join(format!("ph-autoupd-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+
+        assert!(is_auto_update_enabled(&tmp));
+        assert!(!set_auto_update_enabled(&tmp, false).unwrap());
+        assert!(!is_auto_update_enabled(&tmp));
+        assert!(set_auto_update_enabled(&tmp, true).unwrap());
+        assert!(is_auto_update_enabled(&tmp));
 
         let _ = fs::remove_dir_all(&tmp);
     }

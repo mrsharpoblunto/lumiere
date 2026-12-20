@@ -65,12 +65,27 @@ type UpdateStatusResponse = {
   backend: string;
   target: string;
   in_progress: boolean;
+  auto_update?: boolean;
   ota_slot?: {
     active_slot: string;
     pending_verify: boolean;
     rollback_available: boolean;
   };
 };
+
+type UpdateCheckResponse = {
+  current_version: string;
+  latest_version: string;
+  update_available: boolean;
+};
+
+type UpdatePhase =
+  | "idle"
+  | "checking"
+  | "up_to_date"
+  | "available"
+  | "updating"
+  | "error";
 
 // ============================================================================
 // Crisp pixel-art SVG icons matching the PixelHeart visual language
@@ -541,16 +556,91 @@ function SettingsModal({
   const [resetting, setResetting] = React.useState(false);
   const [updateInfo, setUpdateInfo] =
     React.useState<UpdateStatusResponse | null>(null);
-  const [updateMessage, setUpdateMessage] = React.useState<string | null>(null);
+  const [autoUpdate, setAutoUpdate] = React.useState(true);
+  const [savingAutoUpdate, setSavingAutoUpdate] = React.useState(false);
+  const [updatePhase, setUpdatePhase] = React.useState<UpdatePhase>("idle");
+  const [availableVersion, setAvailableVersion] = React.useState<string | null>(
+    null
+  );
+  const pollTimerRef = React.useRef<number | null>(null);
+  const startingVersionRef = React.useRef<string>(status.version || "");
+
+  const stopUpdatePolling = React.useCallback(() => {
+    if (pollTimerRef.current !== null) {
+      window.clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  }, []);
+
+  const startUpdatePolling = React.useCallback(
+    (startingVersion: string, targetVersion: string | null) => {
+      stopUpdatePolling();
+      const startedAt = Date.now();
+      let sawDisconnect = false;
+
+      const pollOnce = () => {
+        fetch(`/api/1/status?_t=${Date.now()}`, { cache: "no-store" })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data: DeviceStatus | null) => {
+            if (!data || !data.version) {
+              sawDisconnect = true;
+              return;
+            }
+            const versionChanged =
+              (startingVersion !== "" && data.version !== startingVersion) ||
+              (targetVersion !== null && data.version === targetVersion);
+            if (versionChanged) {
+              stopUpdatePolling();
+              window.location.reload();
+              return;
+            }
+            // If we never saw a restart after 25s, check if background update finished/failed.
+            if (!sawDisconnect && Date.now() - startedAt > 25000) {
+              fetch(`/api/1/update/status?_t=${Date.now()}`, {
+                cache: "no-store",
+              })
+                .then((r) => (r.ok ? r.json() : null))
+                .then((upd: UpdateStatusResponse | null) => {
+                  if (upd && !upd.in_progress) {
+                    stopUpdatePolling();
+                    setUpdatePhase("error");
+                  }
+                })
+                .catch(() => {});
+            }
+          })
+          .catch(() => {
+            sawDisconnect = true;
+          });
+      };
+
+      pollTimerRef.current = window.setInterval(pollOnce, 1500);
+    },
+    [stopUpdatePolling]
+  );
 
   React.useEffect(() => {
-    fetch("/api/1/update/status")
+    return () => stopUpdatePolling();
+  }, [stopUpdatePolling]);
+
+  React.useEffect(() => {
+    fetch(`/api/1/update/status?_t=${Date.now()}`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((data: UpdateStatusResponse | null) => {
-        if (data) setUpdateInfo(data);
+        if (data) {
+          setUpdateInfo(data);
+          if (typeof data.auto_update === "boolean") {
+            setAutoUpdate(data.auto_update);
+          }
+          startingVersionRef.current = data.version || status.version || "";
+          if (data.in_progress) {
+            setUpdatePhase("updating");
+            startUpdatePolling(startingVersionRef.current, null);
+          }
+        }
       })
       .catch(() => {});
-  }, []);
+  }, [startUpdatePolling, status.version]);
 
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -560,19 +650,65 @@ function SettingsModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const handleCheckUpdate = () => {
-    setUpdateMessage("Checking for updates...");
-    fetch("/api/1/update/check", { method: "POST" })
-      .then((r) => {
-        if (r.status === 409) {
-          setUpdateMessage("Update check already running.");
-        } else if (r.ok) {
-          setUpdateMessage("Checking in background — device will restart if an update is installed.");
-        } else {
-          setUpdateMessage("Unable to check for updates right now.");
+  const handleToggleAutoUpdate = (checked: boolean) => {
+    const prev = autoUpdate;
+    setAutoUpdate(checked);
+    setSavingAutoUpdate(true);
+    fetch("/api/1/update/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ auto_update: checked }),
+    })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("save failed"))))
+      .then((data: { auto_update?: boolean }) => {
+        if (typeof data.auto_update === "boolean") {
+          setAutoUpdate(data.auto_update);
         }
       })
-      .catch(() => setUpdateMessage("Unable to check for updates right now."));
+      .catch(() => {
+        setAutoUpdate(prev);
+      })
+      .finally(() => {
+        setSavingAutoUpdate(false);
+      });
+  };
+
+  const handleCheckUpdate = () => {
+    setUpdatePhase("checking");
+    fetch("/api/1/update/check", { method: "POST", cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("check failed"))))
+      .then((data: UpdateCheckResponse) => {
+        startingVersionRef.current =
+          data.current_version || updateInfo?.version || status.version || "";
+        if (data.update_available) {
+          setAvailableVersion(data.latest_version);
+          setUpdatePhase("available");
+        } else {
+          setAvailableVersion(null);
+          setUpdatePhase("up_to_date");
+        }
+      })
+      .catch(() => {
+        setUpdatePhase("error");
+      });
+  };
+
+  const handleApplyUpdate = () => {
+    const startingVersion =
+      startingVersionRef.current || updateInfo?.version || status.version || "";
+    setUpdatePhase("updating");
+    fetch("/api/1/update/apply", { method: "POST", cache: "no-store" })
+      .then((r) => {
+        if (r.ok || r.status === 409) {
+          startUpdatePolling(startingVersion, availableVersion);
+        } else {
+          setUpdatePhase("error");
+        }
+      })
+      .catch(() => {
+        // Server may have already begun restarting; poll until the new version answers.
+        startUpdatePolling(startingVersion, availableVersion);
+      });
   };
 
   const handleConfirmReset = () => {
@@ -658,15 +794,71 @@ function SettingsModal({
                 : ""}
             </span>
           </div>
-          <button
-            type="button"
-            className="pixel-btn-secondary full-width"
-            onClick={handleCheckUpdate}
-          >
-            CHECK FOR SOFTWARE UPDATE
-          </button>
-          {updateMessage && (
-            <div className="settings-note">{updateMessage}</div>
+          <label className="pixel-checkbox-row">
+            <input
+              type="checkbox"
+              className="pixel-checkbox-input"
+              checked={autoUpdate}
+              disabled={savingAutoUpdate}
+              onChange={(e) => handleToggleAutoUpdate(e.target.checked)}
+            />
+            <span
+              className={`pixel-checkbox-box ${autoUpdate ? "checked" : ""}`}
+              aria-hidden="true"
+            >
+              {autoUpdate && (
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 7 7"
+                  shapeRendering="crispEdges"
+                >
+                  <path
+                    fill="#121212"
+                    d="M6 1h1v1H6V1zM5 2h1v1H5V2zM4 3h1v1H4V3zM3 4h1v1H3V4zM2 5h1v1H2V5zM1 4h1v1H1V4zM0 3h1v1H0V3z"
+                  />
+                </svg>
+              )}
+            </span>
+            <span className="pixel-checkbox-label">Automatic updates</span>
+          </label>
+          {updatePhase === "available" ? (
+            <button
+              type="button"
+              className="pixel-btn-primary update-action-btn"
+              onClick={handleApplyUpdate}
+            >
+              <span>
+                UPDATE NOW{availableVersion ? ` (v${availableVersion})` : ""}
+              </span>
+            </button>
+          ) : updatePhase === "updating" ? (
+            <button
+              type="button"
+              className="pixel-btn-primary update-action-btn"
+              disabled
+            >
+              <PixelRefreshIcon spinning />
+              <span>UPDATING...</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="pixel-btn-secondary full-width"
+              onClick={handleCheckUpdate}
+              disabled={updatePhase === "checking"}
+            >
+              {updatePhase === "checking" && <PixelRefreshIcon spinning />}
+              <span>
+                {updatePhase === "checking"
+                  ? "CHECKING..."
+                  : updatePhase === "up_to_date"
+                    ? "UP TO DATE"
+                    : updatePhase === "error"
+                      ? "UPDATE FAILED — RETRY"
+                      : "CHECK FOR SOFTWARE UPDATE"}
+              </span>
+            </button>
           )}
         </div>
 
@@ -1139,21 +1331,40 @@ function App() {
         
         #app-container {
           height: 100vh;
+          height: 100dvh;
           width: 100vw;
           position: relative;
           margin: 0 auto;
           scroll-snap-type: y proximity;
+          scroll-padding-top: env(safe-area-inset-top);
           overflow-y: scroll;
+        }
+
+        /* Solid status-bar shield for iOS standalone PWA so content never blurs behind the notch/Dynamic Island */
+        #app-container::before {
+          content: "";
+          position: fixed;
+          top: 0;
+          left: 0;
+          right: 0;
+          height: env(safe-area-inset-top);
+          background: #121212;
+          z-index: 90;
+          pointer-events: none;
         }
 
         /* ---- Shared PixelHeart Cards & Provisioning UI ---- */
 
         .setup-container {
           min-height: 100vh;
+          min-height: 100dvh;
           display: flex;
           align-items: flex-start;
           justify-content: center;
-          padding: 20px 16px 32px;
+          padding: calc(env(safe-area-inset-top) + 20px)
+            calc(env(safe-area-inset-right) + 16px)
+            calc(env(safe-area-inset-bottom) + 32px)
+            calc(env(safe-area-inset-left) + 16px);
           background-color: #121212;
         }
 
@@ -1372,6 +1583,10 @@ function App() {
 
         .pixel-btn-primary {
           appearance: none;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          gap: 8px;
           width: 100%;
           padding: 13px 16px;
           background: #4CAF50;
@@ -1382,6 +1597,13 @@ function App() {
           font-weight: 700;
           letter-spacing: 1px;
           cursor: pointer;
+        }
+
+        .pixel-btn-primary.update-action-btn {
+          padding: 10px 12px;
+          border-width: 3px;
+          font-size: 14px;
+          letter-spacing: 0.5px;
         }
 
         .pixel-btn-primary:hover:not(:disabled) {
@@ -1528,8 +1750,8 @@ function App() {
         .toggle-button {
           appearance: none;
           position: fixed;
-          top: 8px;
-          left: 8px;
+          top: calc(env(safe-area-inset-top) + 8px);
+          left: calc(env(safe-area-inset-left) + 8px);
           cursor: pointer;
           z-index: 100;
           border: none;
@@ -1574,8 +1796,8 @@ function App() {
         .settings-button {
           appearance: none;
           position: fixed;
-          top: 8px;
-          right: 8px;
+          top: calc(env(safe-area-inset-top) + 8px);
+          right: calc(env(safe-area-inset-right) + 8px);
           z-index: 100;
           width: 48px;
           height: 48px;
@@ -1636,12 +1858,15 @@ function App() {
           display: flex;
           align-items: center;
           justify-content: center;
-          padding: 16px;
+          padding: calc(env(safe-area-inset-top) + 16px)
+            calc(env(safe-area-inset-right) + 16px)
+            calc(env(safe-area-inset-bottom) + 16px)
+            calc(env(safe-area-inset-left) + 16px);
         }
 
         .modal-card {
           max-width: 420px;
-          max-height: calc(100vh - 32px);
+          max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 32px);
           overflow-y: auto;
         }
 
@@ -1704,6 +1929,53 @@ function App() {
           color: #4CAF50;
         }
 
+        .pixel-checkbox-row {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          padding: 10px 12px;
+          background: #181818;
+          border: 2px solid #2e2e2e;
+          cursor: pointer;
+          user-select: none;
+          position: relative;
+        }
+
+        .pixel-checkbox-input {
+          position: absolute;
+          opacity: 0;
+          width: 22px;
+          height: 22px;
+          margin: 0;
+          cursor: pointer;
+        }
+
+        .pixel-checkbox-box {
+          width: 22px;
+          height: 22px;
+          flex-shrink: 0;
+          background: #121212;
+          border: 3px solid #f5f5f5;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          transition: background-color 0.1s ease;
+        }
+
+        .pixel-checkbox-box.checked {
+          background: #4CAF50;
+        }
+
+        .pixel-checkbox-input:focus-visible + .pixel-checkbox-box {
+          outline: 2px solid #4CAF50;
+          outline-offset: 2px;
+        }
+
+        .pixel-checkbox-label {
+          font-size: 15px;
+          color: #f5f5f5;
+        }
+
         .settings-divider {
           height: 4px;
           background: #2a2a2a;
@@ -1743,6 +2015,10 @@ function App() {
           display: flex;
           flex-direction: column;
           margin: 0 auto;
+          padding-top: env(safe-area-inset-top);
+          padding-right: env(safe-area-inset-right);
+          padding-bottom: env(safe-area-inset-bottom);
+          padding-left: env(safe-area-inset-left);
         }
         
         .visualization-item {
@@ -1756,12 +2032,24 @@ function App() {
         
         .visualization-name {
           position: absolute;
-          bottom: 4px;
-          left: 8px;
+          bottom: 6px;
+          left: calc(env(safe-area-inset-left) + 12px);
           font-family: 'Pixelify Sans', monospace;
           color: white;
           font-size: 24px;
           z-index: 10;
+        }
+
+        @media (display-mode: standalone) {
+          .visualization-list {
+            padding-top: env(safe-area-inset-top);
+            padding-bottom: max(env(safe-area-inset-bottom), 34px);
+          }
+
+          .visualization-name {
+            bottom: 8px;
+            left: calc(env(safe-area-inset-left) + 16px);
+          }
         }
         
         .visualization-canvas {

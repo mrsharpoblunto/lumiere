@@ -365,6 +365,8 @@ impl ProvisioningManager {
             "setup.json.tmp",
             "viz_state.json",
             "viz_state.json.tmp",
+            "update_settings.json",
+            "update_settings.json.tmp",
             "bad_versions.json",
             "pending_update.json",
         ] {
