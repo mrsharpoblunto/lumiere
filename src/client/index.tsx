@@ -876,10 +876,11 @@ function VolumeControl({
   volume: number;
   onChange: (volume: number) => void;
 }) {
+  const clipId = React.useId();
   const isDragging = React.useRef(false);
   const volumeRef = React.useRef<HTMLDivElement>(null);
-  const volumeSliderRef = React.useRef<HTMLDivElement>(null);
-  const volumeFillRef = React.useRef<HTMLDivElement>(null);
+  const volumeSliderRef = React.useRef<SVGRectElement>(null);
+  const volumeFillRef = React.useRef<SVGRectElement>(null);
 
   const updateVolume = (e: PointerEvent | React.PointerEvent) => {
     if (
@@ -893,8 +894,9 @@ function VolumeControl({
     const rect = volumeRef.current.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const newVolume = Math.max(0, Math.min(1, x / rect.width));
-    volumeSliderRef.current.style.left = `${newVolume * 100}%`;
-    volumeFillRef.current.style.width = `${newVolume * 100}%`;
+    const fillW = newVolume * 232;
+    volumeFillRef.current.setAttribute("width", String(fillW));
+    volumeSliderRef.current.setAttribute("x", String(4 + fillW - 2.5));
     onChange(newVolume);
   };
 
@@ -924,24 +926,58 @@ function VolumeControl({
     };
   }, [isDragging, updateVolume]);
 
+  const fillW = volume * 232;
+
   return (
     <div
       className="volume-control"
       ref={volumeRef}
       onPointerDown={handlePointerDown}
+      role="slider"
+      aria-label="Volume"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(volume * 100)}
     >
-      <div className="volume-triangle">
-        <div
-          className="volume-slider"
-          ref={volumeSliderRef}
-          style={{ left: `${volume * 100}%` }}
-        ></div>
-        <div
-          className="volume-fill"
-          ref={volumeFillRef}
-          style={{ width: `${volume * 100}%` }}
-        ></div>
-      </div>
+      <svg
+        className="volume-svg"
+        viewBox="0 0 240 48"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        <defs>
+          <clipPath id={clipId}>
+            <polygon points="4,44 236,44 236,4" />
+          </clipPath>
+        </defs>
+        <polygon points="4,44 236,44 236,4" fill="#121212" />
+        <g clipPath={`url(#${clipId})`}>
+          <rect
+            ref={volumeFillRef}
+            x="4"
+            y="0"
+            width={fillW}
+            height="48"
+            fill="#4CAF50"
+          />
+          <rect
+            ref={volumeSliderRef}
+            x={4 + fillW - 2.5}
+            y="0"
+            width="5"
+            height="48"
+            fill="#f5f5f5"
+          />
+        </g>
+        <polygon
+          points="4,44 236,44 236,4"
+          fill="none"
+          stroke="#f5f5f5"
+          strokeWidth="4"
+          vectorEffect="non-scaling-stroke"
+          strokeLinejoin="miter"
+        />
+      </svg>
     </div>
   );
 }
@@ -1505,62 +1541,26 @@ function App() {
           display: flex;
           align-items: center;
           justify-content: space-between;
-          gap: 14px;
+          gap: 12px;
           padding: 10px 12px;
           background: #181818;
           border: 2px solid #2e2e2e;
         }
 
         .volume-control {
-          width: 160px;
+          flex: 1;
+          min-width: 0;
           height: 48px;
           cursor: pointer;
           position: relative;
           touch-action: none;
-          flex-shrink: 0;
         }
-        
-        .volume-control::before {
-          content: '';
-          position: absolute;
-          top: 0;
-          left: 0;
-          width: 160px;
-          height: 48px;
-          background-color: #f5f5f5;
-          clip-path: polygon(100% 0%, 100% 100%, 0% 100%);
-          z-index: 0;
-        }
-        
-        .volume-triangle {
-          position: absolute;
-          top: 6px;
-          right: 4px;
-          width: 136px;
-          height: 38px;
-          background-color: #121212;
-          clip-path: polygon(100% 0%, 100% 100%, 0% 100%);
-          overflow: hidden;
-          z-index: 1;
-        }
-        
-        .volume-fill {
-          position: absolute;
-          top: 0;
-          left: 0;
+
+        .volume-svg {
+          width: 100%;
           height: 100%;
-          background-color: #4CAF50;
-          z-index: 2;
-        }
-        
-        .volume-slider {
-          position: absolute;
-          top: 0px;
-          width: 6px;
-          height: 48px;
-          background-color: #f5f5f5;
-          transform: translateX(-3px);
-          z-index: 3;
+          display: block;
+          overflow: visible;
         }
 
         .volume-percent {
