@@ -1,0 +1,265 @@
+use crate::controller::{ChangeSource, VizController, VizState};
+use axum::extract::{Path as AxumPath, Query, State};
+use axum::http::{header, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::time::timeout;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub controller: Arc<VizController>,
+    pub client_dir: PathBuf,
+    pub production: bool,
+}
+
+pub fn build_router(state: AppState) -> Router {
+    Router::new()
+        .route("/api/1/poll-state", get(poll_state))
+        .route("/api/1/report-error", post(report_error))
+        .route("/api/1/toggle-on", post(toggle_on))
+        .route("/api/1/set-visualization", post(set_visualization))
+        .route("/api/1/volume", post(set_volume))
+        .route("/", get(serve_index))
+        .route("/{*path}", get(serve_static_or_index))
+        .with_state(state)
+}
+
+#[derive(Deserialize)]
+struct PollQuery {
+    state: Option<String>,
+    timeout: Option<u64>,
+}
+
+#[derive(Serialize)]
+struct PollResponse {
+    success: bool,
+    change: bool,
+    state: Option<VizState>,
+}
+
+async fn poll_state(
+    State(app): State<AppState>,
+    Query(query): Query<PollQuery>,
+) -> Json<PollResponse> {
+    let query_state: Option<serde_json::Value> = query
+        .state
+        .as_deref()
+        .and_then(|s| serde_json::from_str(s).ok());
+
+    let current = app.controller.get_state();
+    let current_val = serde_json::to_value(current).ok();
+    if query_state != current_val {
+        return Json(PollResponse {
+            success: true,
+            change: true,
+            state: Some(current),
+        });
+    }
+
+    let wait_ms = query.timeout.unwrap_or(30_000).min(60_000);
+    let mut rx = app.controller.subscribe();
+
+    match timeout(Duration::from_millis(wait_ms), rx.recv()).await {
+        Ok(Ok(event)) => {
+            let new_val = serde_json::to_value(event.state).ok();
+            Json(PollResponse {
+                success: true,
+                change: query_state != new_val,
+                state: Some(event.state),
+            })
+        }
+        _ => Json(PollResponse {
+            success: true,
+            change: false,
+            state: None,
+        }),
+    }
+}
+
+#[derive(Deserialize)]
+struct ErrorReport {
+    source: Option<String>,
+    lineno: Option<u64>,
+    colno: Option<u64>,
+    message: Option<serde_json::Value>,
+    stack: Option<String>,
+}
+
+async fn report_error(Json(body): Json<ErrorReport>) -> StatusCode {
+    eprintln!(
+        "Client error: {}:{}:{} - {:?}\n{}",
+        body.source.as_deref().unwrap_or(""),
+        body.lineno.unwrap_or(0),
+        body.colno.unwrap_or(0),
+        body.message,
+        body.stack.as_deref().unwrap_or("")
+    );
+    StatusCode::OK
+}
+
+#[derive(Serialize)]
+struct ToggleOnResponse {
+    success: bool,
+    on: bool,
+}
+
+async fn toggle_on(State(app): State<AppState>) -> Json<ToggleOnResponse> {
+    let state = app.controller.toggle_on(ChangeSource::Web);
+    eprintln!("Set on state to {}", state.on);
+    Json(ToggleOnResponse {
+        success: true,
+        on: state.on,
+    })
+}
+
+#[derive(Deserialize)]
+struct SetVizRequest {
+    visualization: serde_json::Value,
+}
+
+#[derive(Serialize)]
+struct SetVizResponse {
+    success: bool,
+    visualization: usize,
+}
+
+async fn set_visualization(
+    State(app): State<AppState>,
+    Json(body): Json<SetVizRequest>,
+) -> Result<Json<SetVizResponse>, StatusCode> {
+    let viz_idx = match &body.visualization {
+        serde_json::Value::Number(n) => n.as_u64().map(|v| v as usize),
+        serde_json::Value::String(s) => s.parse::<usize>().ok(),
+        _ => None,
+    }
+    .ok_or(StatusCode::BAD_REQUEST)?;
+
+    let state = app
+        .controller
+        .set_visualization(viz_idx, ChangeSource::Web);
+    eprintln!("Set viz to {}", state.visualization);
+    Ok(Json(SetVizResponse {
+        success: true,
+        visualization: state.visualization,
+    }))
+}
+
+#[derive(Deserialize)]
+struct SetVolumeRequest {
+    volume: serde_json::Value,
+}
+
+#[derive(Serialize)]
+struct SetVolumeResponse {
+    success: bool,
+    volume: f64,
+}
+
+async fn set_volume(
+    State(app): State<AppState>,
+    Json(body): Json<SetVolumeRequest>,
+) -> Result<Json<SetVolumeResponse>, StatusCode> {
+    let vol = match &body.volume {
+        serde_json::Value::Number(n) => n.as_f64(),
+        serde_json::Value::String(s) => s.parse::<f64>().ok(),
+        _ => None,
+    }
+    .ok_or(StatusCode::BAD_REQUEST)?;
+
+    let state = app.controller.set_volume(vol, ChangeSource::Web);
+    eprintln!("Set volume to {}", state.volume);
+    Ok(Json(SetVolumeResponse {
+        success: true,
+        volume: state.volume,
+    }))
+}
+
+async fn serve_index(State(app): State<AppState>) -> Response {
+    serve_file(&app.client_dir.join("index.html"), true, app.production).await
+}
+
+async fn serve_static_or_index(
+    State(app): State<AppState>,
+    AxumPath(req_path): AxumPath<String>,
+) -> Response {
+    if let Some(rel) = sanitize_relative_path(&req_path) {
+        let candidate = app.client_dir.join(&rel);
+        if candidate.is_file() {
+            let is_html = candidate
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(|e| e.eq_ignore_ascii_case("html"))
+                .unwrap_or(false);
+            return serve_file(&candidate, is_html, app.production).await;
+        }
+    }
+
+    // SPA fallback (matching Express `app.get("/*path", ...)`).
+    serve_file(&app.client_dir.join("index.html"), true, app.production).await
+}
+
+fn sanitize_relative_path(raw: &str) -> Option<PathBuf> {
+    let mut out = PathBuf::new();
+    for comp in Path::new(raw).components() {
+        match comp {
+            Component::Normal(part) => out.push(part),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    if out.as_os_str().is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+async fn serve_file(path: &Path, is_html: bool, production: bool) -> Response {
+    let bytes = match tokio::fs::read(path).await {
+        Ok(b) => b,
+        Err(_) => return StatusCode::NOT_FOUND.into_response(),
+    };
+
+    let content_type = content_type_for(path);
+    let mut builder = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, content_type);
+
+    if production {
+        let cache = if is_html {
+            "no-cache"
+        } else {
+            "public, max-age=31536000"
+        };
+        builder = builder.header(header::CACHE_CONTROL, cache);
+    }
+
+    builder.body(axum::body::Body::from(bytes)).unwrap()
+}
+
+fn content_type_for(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js") | Some("mjs") => "application/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("wasm") => "application/wasm",
+        Some("json") => "application/json; charset=utf-8",
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("svg") => "image/svg+xml",
+        Some("ico") => "image/x-icon",
+        Some("mp3") => "audio/mpeg",
+        Some("map") => "application/json; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
