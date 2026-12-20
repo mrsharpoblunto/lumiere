@@ -74,9 +74,9 @@ sudo systemctl start pixelheart
 
 ## First-Run Wi-Fi Setup, Controls & HomeKit
 
-1. **First boot (unprovisioned):** PixelHeart starts an open Wi-Fi hotspot named `pixelheart_<uid>` and renders a scannable QR code on the LED matrix pointing to `http://10.42.0.1`.
-2. **Join & configure Wi-Fi:** Connect your phone to `pixelheart_<uid>` and open the setup page (or scan the QR code), pick your home Wi-Fi network, and enter its password.
-3. **Connected:** Once connected, the LED matrix displays a QR code to your local control page (`http://<pi-ip>` or `http://<hostname>.local`). If the password was incorrect, PixelHeart automatically restores `pixelheart_<uid>` and the setup QR code.
+1. **First boot (unprovisioned):** PixelHeart starts an open Wi-Fi hotspot named `pixelheart_<uid>` and renders a scannable `SETUP` Wi-Fi join QR code (`WIFI:T:nopass;S:pixelheart_<uid>;;`) on the LED matrix.
+2. **Scan & configure Wi-Fi:** Scan the QR code with your iPhone or Android camera to join `pixelheart_<uid>` in one tap—the captive portal opens the setup page automatically (or open `http://10.42.0.1`), then pick your home Wi-Fi network and enter its password.
+3. **Connected:** Once connected, the LED matrix defaults to the **Connect** visualization (`CONNECT` QR code for `http://<pi-ip>` or `http://<hostname>.local`). If the password was incorrect, PixelHeart automatically restores `pixelheart_<uid>` and the `SETUP` QR code.
 4. **Controls & Connect QR:** Use the web UI to toggle power, switch scenes (`Aquarium`, `Bonsai`, `Fire`, `Snowy Cabin`), or select **Connect** to show the scannable Web UI QR code on the LED matrix at any time.
 5. **Settings & Factory Reset:** Tap the gear icon in the top-right to adjust volume, check for firmware updates, or run **Reset Settings & Forget Wi-Fi** to return to first-run setup mode.
 6. **Apple HomeKit:** Pair using PIN `031-45-155` (configurable via `PIXELHEART_HOMEKIT_PIN`, port `51826`).

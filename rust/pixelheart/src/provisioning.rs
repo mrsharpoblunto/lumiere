@@ -237,11 +237,11 @@ impl ProvisioningManager {
 
         let setup_url = self.format_url(AP_GATEWAY_IP);
         eprintln!(
-            "Provisioning mode active: join Wi-Fi '{}' and open {}",
+            "Provisioning mode active: scan SETUP QR to join Wi-Fi '{}' (portal at {})",
             self.ap_ssid, setup_url
         );
         self.matrix
-            .set_display_mode(MatrixDisplayMode::SetupQr(setup_url));
+            .set_display_mode(MatrixDisplayMode::SetupQr(self.ap_ssid.clone()));
         self.ensure_scanner_started();
     }
 

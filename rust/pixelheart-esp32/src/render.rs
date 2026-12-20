@@ -4,7 +4,7 @@ use crate::state::{DeviceMode, SharedState};
 use log::info;
 use pixelheart_core::backbuffer::Backbuffer;
 use pixelheart_core::qr::{
-    render_connect_screen, render_connecting_screen, render_qr_screen, QrBadge,
+    render_connect_screen, render_connecting_screen, render_setup_wifi_qr_screen,
 };
 use pixelheart_core::viz::{create_visualizations, FrameContext};
 use pixelheart_core::{MATRIX_HEIGHT, MATRIX_WIDTH};
@@ -52,9 +52,8 @@ pub fn spawn_render_thread(state: Arc<SharedState>, mut output: Box<dyn PanelOut
 
                 let mode = state.mode.lock().unwrap().clone();
                 match mode {
-                    DeviceMode::SetupAp { ip, .. } => {
-                        let url = format!("http://{}", ip);
-                        let _ = render_qr_screen(&mut bb, &url, QrBadge::SetupWifi, tick);
+                    DeviceMode::SetupAp { ap_ssid, .. } => {
+                        let _ = render_setup_wifi_qr_screen(&mut bb, &ap_ssid, tick);
                         output.present(bb.rgb_buffer());
                     }
                     DeviceMode::ConnectedQr { ip, .. } => {
