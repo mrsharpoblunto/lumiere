@@ -20,6 +20,7 @@ pub enum DeviceMode {
     Connecting {
         ssid: String,
     },
+    #[allow(dead_code)]
     ConnectedQr {
         ssid: String,
         ip: String,
@@ -166,20 +167,24 @@ impl ProvisioningManager {
         }
     }
 
-    /// Runs the boot check: waits briefly for an existing Wi-Fi link if provisioned,
-    /// otherwise starts the `pixelheart_<uid>` Setup AP and periodic scanner.
+    /// Runs the boot check: displays "STARTING" while waiting briefly for an existing Wi-Fi
+    /// link, then enters normal running mode (showing the default "Connect" QR viz on first
+    /// startup, or resuming the user's saved visualization on subsequent reboots/updates).
+    /// If no Wi-Fi link is found, starts the `pixelheart_<uid>` Setup AP and periodic scanner.
     pub async fn start_boot_flow(self: &Arc<Self>, enabled: bool) {
         if !enabled {
             self.matrix.set_display_mode(MatrixDisplayMode::Normal);
             return;
         }
 
+        self.matrix.set_display_mode(MatrixDisplayMode::Connecting);
+
         let persisted = self.load_persisted();
         // Wait up to 15s for NetworkManager to finish connecting to a previously saved Wi-Fi.
         let wait_attempts = if persisted.provisioned { 30 } else { 2 };
         for _ in 0..wait_attempts {
             if let Some((ssid, ip)) = self.wifi.current_client_connection() {
-                self.enter_connected_qr(ssid, ip);
+                self.enter_running(ssid, ip);
                 return;
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
@@ -240,7 +245,7 @@ impl ProvisioningManager {
         self.ensure_scanner_started();
     }
 
-    fn enter_connected_qr(&self, ssid: String, ip: String) {
+    fn enter_running(&self, ssid: String, ip: String) {
         self.save_persisted(&PersistedSetup {
             provisioned: true,
             ssid: Some(ssid.clone()),
@@ -250,19 +255,18 @@ impl ProvisioningManager {
         {
             let mut guard = self.inner.lock().unwrap();
             guard.last_error = None;
-            guard.mode = DeviceMode::ConnectedQr {
-                ssid: ssid.clone(),
-                ip: ip.clone(),
+            guard.mode = DeviceMode::Running {
+                ssid: Some(ssid.clone()),
+                ip: Some(ip.clone()),
             };
         }
 
         eprintln!(
-            "Connected to Wi-Fi '{}' ({}); showing control QR for {}",
+            "Connected to Wi-Fi '{}' ({}); control UI at {}",
             ssid, ip, control_url
         );
-        self.matrix.set_connect_url(control_url.clone());
-        self.matrix
-            .set_display_mode(MatrixDisplayMode::ConnectedQr(control_url));
+        self.matrix.set_connect_url(control_url);
+        self.matrix.set_display_mode(MatrixDisplayMode::Normal);
 
         if let Some(ref hook) = *self.on_connected_hook.lock().unwrap() {
             hook();
@@ -330,7 +334,7 @@ impl ProvisioningManager {
 
             match result {
                 Ok(Ok(ip)) => {
-                    mgr.enter_connected_qr(ssid, ip);
+                    mgr.enter_running(ssid, ip);
                 }
                 Ok(Err(err)) => {
                     eprintln!("Wi-Fi connection failed: {}", err);

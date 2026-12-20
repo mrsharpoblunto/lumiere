@@ -15,7 +15,6 @@ pub enum MatrixDisplayMode {
     Normal,
     SetupQr(String),
     Connecting,
-    ConnectedQr(String),
 }
 
 pub enum MatrixCmd {
@@ -374,18 +373,6 @@ impl RenderWorker {
             }
             MatrixDisplayMode::Connecting => {
                 render_connecting_screen(&mut self.backbuffer, self.overlay_tick);
-                self.overlay_tick = self.overlay_tick.wrapping_add(1);
-                self.output.present(self.backbuffer.rgb_buffer());
-            }
-            MatrixDisplayMode::ConnectedQr(url) => {
-                if let Err(err) = render_qr_screen(
-                    &mut self.backbuffer,
-                    url,
-                    QrBadge::ConnectedHeart,
-                    self.overlay_tick,
-                ) {
-                    eprintln!("Connected QR render error: {}", err);
-                }
                 self.overlay_tick = self.overlay_tick.wrapping_add(1);
                 self.output.present(self.backbuffer.rgb_buffer());
             }

@@ -18,7 +18,7 @@ pub struct VizState {
 impl Default for VizState {
     fn default() -> Self {
         Self {
-            visualization: 0,
+            visualization: 4, // Default to "Connect" QR visualization on first startup / factory reset
             on: true,
             volume: 0.5,
         }
@@ -37,6 +37,7 @@ pub enum DeviceMode {
     Connecting {
         ssid: String,
     },
+    #[allow(dead_code)]
     ConnectedQr {
         ssid: String,
         ip: String,
