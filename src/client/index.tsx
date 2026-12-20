@@ -73,7 +73,7 @@ type UpdateStatusResponse = {
 };
 
 // ============================================================================
-// Crisp pixel-art SVG icons matching the Lumiere / PixelHeart visual language
+// Crisp pixel-art SVG icons matching the PixelHeart visual language
 // ============================================================================
 
 function PixelHeartIcon({ size = 24 }: { size?: number }) {
@@ -227,7 +227,7 @@ function useDeviceStatus(): DeviceStatus | null {
 }
 
 // ============================================================================
-// Provisioning Wi-Fi Setup View (consistent with Lumiere / PixelHeart UI)
+// Provisioning Wi-Fi Setup View (consistent with PixelHeart UI)
 // ============================================================================
 
 function WifiSetupView({ initialStatus }: { initialStatus: DeviceStatus }) {

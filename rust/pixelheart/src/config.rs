@@ -11,12 +11,10 @@ pub const APP_VERSION: &str = match option_env!("PIXELHEART_VERSION") {
 
 pub const DEFAULT_UPDATE_MANIFEST_URL: &str = "https://releases.pixelheart.io/latest.json";
 
-fn env_var(primary: &str, legacy: &str) -> Option<String> {
-    env::var(primary).ok().or_else(|| env::var(legacy).ok())
-}
-
-fn env_bool(primary: &str, legacy: &str) -> Option<bool> {
-    env_var(primary, legacy).map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+fn env_bool(key: &str) -> Option<bool> {
+    env::var(key)
+        .ok()
+        .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
 }
 
 #[derive(Clone, Debug)]
@@ -57,12 +55,13 @@ pub struct AppConfig {
 
 impl AppConfig {
     pub fn from_env() -> Self {
-        let production = env_var("PIXELHEART_ENV", "LUMIERE_ENV")
+        let production = env::var("PIXELHEART_ENV")
+            .ok()
             .or_else(|| env::var("NODE_ENV").ok())
             .map(|v| v.eq_ignore_ascii_case("production"))
             .unwrap_or(false);
 
-        let https = env_bool("PIXELHEART_HTTPS", "LUMIERE_HTTPS").unwrap_or(false);
+        let https = env_bool("PIXELHEART_HTTPS").unwrap_or(false);
 
         let default_port = if production {
             if https { 443 } else { 80 }
@@ -71,70 +70,71 @@ impl AppConfig {
         };
         let port = env::var("PORT")
             .ok()
-            .or_else(|| env_var("PIXELHEART_PORT", "LUMIERE_PORT"))
+            .or_else(|| env::var("PIXELHEART_PORT").ok())
             .and_then(|v| v.parse().ok())
             .unwrap_or(default_port);
 
         let ssl_cert = PathBuf::from(
-            env_var("PIXELHEART_SSL_CERT", "LUMIERE_SSL_CERT")
-                .unwrap_or_else(|| "ssl/server.crt".into()),
+            env::var("PIXELHEART_SSL_CERT").unwrap_or_else(|_| "ssl/server.crt".into()),
         );
         let ssl_key = PathBuf::from(
-            env_var("PIXELHEART_SSL_KEY", "LUMIERE_SSL_KEY")
-                .unwrap_or_else(|| "ssl/server.key".into()),
+            env::var("PIXELHEART_SSL_KEY").unwrap_or_else(|_| "ssl/server.key".into()),
         );
 
-        let latitude = env_var("PIXELHEART_LATITUDE", "LUMIERE_LATITUDE")
+        let latitude = env::var("PIXELHEART_LATITUDE")
+            .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(37.563);
-        let longitude = env_var("PIXELHEART_LONGITUDE", "LUMIERE_LONGITUDE")
+        let longitude = env::var("PIXELHEART_LONGITUDE")
+            .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(-122.3255);
 
-        let fps = env_var("PIXELHEART_FPS", "LUMIERE_FPS")
+        let fps = env::var("PIXELHEART_FPS")
+            .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(30);
 
         let persist_dir = PathBuf::from(
-            env_var("PIXELHEART_PERSIST_DIR", "LUMIERE_PERSIST_DIR")
-                .unwrap_or_else(|| "persist".into()),
+            env::var("PIXELHEART_PERSIST_DIR").unwrap_or_else(|_| "persist".into()),
         );
         let install_dir = PathBuf::from(
             env::var("PIXELHEART_INSTALL_DIR").unwrap_or_else(|_| "/opt/pixelheart".into()),
         );
-        let audio_dir = PathBuf::from(
-            env_var("PIXELHEART_AUDIO_DIR", "LUMIERE_AUDIO_DIR").unwrap_or_else(|| "audio".into()),
-        );
+        let audio_dir =
+            PathBuf::from(env::var("PIXELHEART_AUDIO_DIR").unwrap_or_else(|_| "audio".into()));
         let client_dir = PathBuf::from(
-            env_var("PIXELHEART_CLIENT_DIR", "LUMIERE_CLIENT_DIR")
-                .unwrap_or_else(|| "dist/client".into()),
+            env::var("PIXELHEART_CLIENT_DIR").unwrap_or_else(|_| "dist/client".into()),
         );
 
-        let volume_command = env_var("PIXELHEART_VOLUME_COMMAND", "LUMIERE_VOLUME_COMMAND")
-            .unwrap_or_else(|| "amixer set Master".into());
-        let audio_command = env_var("PIXELHEART_AUDIO_COMMAND", "LUMIERE_AUDIO_COMMAND")
-            .unwrap_or_else(|| "mpg123".into());
+        let volume_command = env::var("PIXELHEART_VOLUME_COMMAND")
+            .unwrap_or_else(|_| "amixer set Master".into());
+        let audio_command =
+            env::var("PIXELHEART_AUDIO_COMMAND").unwrap_or_else(|_| "mpg123".into());
 
-        let homekit_port = env_var("PIXELHEART_HOMEKIT_PORT", "LUMIERE_HOMEKIT_PORT")
+        let homekit_port = env::var("PIXELHEART_HOMEKIT_PORT")
+            .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(51826);
 
-        let homekit_pin = env_var("PIXELHEART_HOMEKIT_PIN", "LUMIERE_HOMEKIT_PIN")
+        let homekit_pin = env::var("PIXELHEART_HOMEKIT_PIN")
+            .ok()
             .and_then(|s| parse_pin(&s))
             .unwrap_or([0, 3, 1, 4, 5, 1, 5, 5]);
 
-        let homekit_mac = env_var("PIXELHEART_HOMEKIT_MAC", "LUMIERE_HOMEKIT_MAC")
+        let homekit_mac = env::var("PIXELHEART_HOMEKIT_MAC")
+            .ok()
             .and_then(|s| parse_mac(&s))
             .unwrap_or([0x1A, 0x2B, 0x3C, 0x4D, 0x5F, 0xFF]);
 
-        let homekit_enabled =
-            !env_bool("PIXELHEART_HOMEKIT_DISABLED", "LUMIERE_HOMEKIT_DISABLED").unwrap_or(false);
+        let homekit_enabled = !env_bool("PIXELHEART_HOMEKIT_DISABLED").unwrap_or(false);
 
-        let drop_user =
-            env_var("PIXELHEART_DROP_USER", "LUMIERE_DROP_USER").filter(|s| !s.trim().is_empty());
+        let drop_user = env::var("PIXELHEART_DROP_USER")
+            .ok()
+            .filter(|s| !s.trim().is_empty());
 
         let headless = env::args().any(|a| a == "--headless")
-            || env_bool("PIXELHEART_HEADLESS", "LUMIERE_HEADLESS").unwrap_or(false);
+            || env_bool("PIXELHEART_HEADLESS").unwrap_or(false);
 
         let mock_wifi = env::args().any(|a| a == "--mock-wifi")
             || env::var("PIXELHEART_MOCK_WIFI")
