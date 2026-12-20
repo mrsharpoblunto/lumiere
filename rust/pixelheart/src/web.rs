@@ -1,7 +1,9 @@
 use crate::controller::{ChangeSource, VizController, VizState};
+use crate::provisioning::{DeviceStatus, ProvisioningManager, WifiScanSnapshot};
+use crate::wifi::AP_GATEWAY_IP;
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{header, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
@@ -13,20 +15,86 @@ use tokio::time::timeout;
 #[derive(Clone)]
 pub struct AppState {
     pub controller: Arc<VizController>,
+    pub provisioning: Arc<ProvisioningManager>,
     pub client_dir: PathBuf,
     pub production: bool,
 }
 
 pub fn build_router(state: AppState) -> Router {
     Router::new()
+        .route("/api/1/status", get(get_status))
+        .route("/api/1/wifi/networks", get(get_wifi_networks))
+        .route("/api/1/wifi/rescan", post(trigger_wifi_rescan))
+        .route("/api/1/wifi/connect", post(connect_wifi))
         .route("/api/1/poll-state", get(poll_state))
         .route("/api/1/report-error", post(report_error))
         .route("/api/1/toggle-on", post(toggle_on))
         .route("/api/1/set-visualization", post(set_visualization))
         .route("/api/1/volume", post(set_volume))
+        // Captive portal probe endpoints (iOS, Android, Windows)
+        .route("/hotspot-detect.html", get(captive_portal_redirect))
+        .route("/generate_204", get(captive_portal_redirect))
+        .route("/gen_204", get(captive_portal_redirect))
+        .route("/connecttest.txt", get(captive_portal_redirect))
+        .route("/ncsi.txt", get(captive_portal_redirect))
         .route("/", get(serve_index))
         .route("/{*path}", get(serve_static_or_index))
         .with_state(state)
+}
+
+async fn get_status(State(app): State<AppState>) -> Json<DeviceStatus> {
+    Json(app.provisioning.status())
+}
+
+async fn get_wifi_networks(State(app): State<AppState>) -> Json<WifiScanSnapshot> {
+    Json(app.provisioning.wifi_snapshot())
+}
+
+async fn trigger_wifi_rescan(State(app): State<AppState>) -> StatusCode {
+    let prov = Arc::clone(&app.provisioning);
+    tokio::spawn(async move {
+        prov.scan_once().await;
+    });
+    StatusCode::ACCEPTED
+}
+
+#[derive(Deserialize)]
+struct ConnectWifiRequest {
+    ssid: String,
+    #[serde(default)]
+    password: String,
+}
+
+#[derive(Serialize)]
+struct ConnectWifiResponse {
+    success: bool,
+    ssid: String,
+}
+
+async fn connect_wifi(
+    State(app): State<AppState>,
+    Json(body): Json<ConnectWifiRequest>,
+) -> Result<(StatusCode, Json<ConnectWifiResponse>), StatusCode> {
+    let ssid = body.ssid.trim().to_string();
+    if ssid.is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    app.provisioning.start_connect(ssid.clone(), body.password);
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(ConnectWifiResponse {
+            success: true,
+            ssid,
+        }),
+    ))
+}
+
+async fn captive_portal_redirect(State(app): State<AppState>) -> Response {
+    if app.provisioning.is_setup_mode() {
+        Redirect::temporary(&format!("http://{}/", AP_GATEWAY_IP)).into_response()
+    } else {
+        StatusCode::NO_CONTENT.into_response()
+    }
 }
 
 #[derive(Deserialize)]
@@ -109,6 +177,7 @@ struct ToggleOnResponse {
 }
 
 async fn toggle_on(State(app): State<AppState>) -> Json<ToggleOnResponse> {
+    app.provisioning.dismiss_connected_qr();
     let state = app.controller.toggle_on(ChangeSource::Web);
     eprintln!("Set on state to {}", state.on);
     Json(ToggleOnResponse {
@@ -139,6 +208,7 @@ async fn set_visualization(
     }
     .ok_or(StatusCode::BAD_REQUEST)?;
 
+    app.provisioning.dismiss_connected_qr();
     let state = app
         .controller
         .set_visualization(viz_idx, ChangeSource::Web);
@@ -180,6 +250,8 @@ async fn set_volume(
 }
 
 async fn serve_index(State(app): State<AppState>) -> Response {
+    // Opening the control page after Wi-Fi provisioning dismisses the Connected QR code.
+    app.provisioning.dismiss_connected_qr();
     serve_file(&app.client_dir.join("index.html"), true, app.production).await
 }
 
@@ -199,7 +271,6 @@ async fn serve_static_or_index(
         }
     }
 
-    // SPA fallback (matching Express `app.get("/*path", ...)`).
     serve_file(&app.client_dir.join("index.html"), true, app.production).await
 }
 

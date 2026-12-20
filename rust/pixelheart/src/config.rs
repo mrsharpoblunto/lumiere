@@ -5,6 +5,10 @@ fn env_var(primary: &str, legacy: &str) -> Option<String> {
     env::var(primary).ok().or_else(|| env::var(legacy).ok())
 }
 
+fn env_bool(primary: &str, legacy: &str) -> Option<bool> {
+    env_var(primary, legacy).map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+}
+
 #[derive(Clone, Debug)]
 pub struct AppConfig {
     pub production: bool,
@@ -16,6 +20,7 @@ pub struct AppConfig {
     pub longitude: f64,
     pub fps: u32,
     pub persist_dir: PathBuf,
+    pub install_dir: PathBuf,
     pub audio_dir: PathBuf,
     pub client_dir: PathBuf,
     pub volume_command: String,
@@ -26,6 +31,14 @@ pub struct AppConfig {
     pub homekit_enabled: bool,
     pub drop_user: Option<String>,
     pub headless: bool,
+    pub wifi_iface: String,
+    pub provisioning_enabled: bool,
+    pub mock_wifi: bool,
+    pub mock_wifi_password: String,
+    pub mock_wifi_ip: String,
+    pub update_manifest_url: String,
+    pub update_pubkey_b64: Option<String>,
+    pub update_restart_cmd: String,
 }
 
 impl AppConfig {
@@ -35,9 +48,7 @@ impl AppConfig {
             .map(|v| v.eq_ignore_ascii_case("production"))
             .unwrap_or(false);
 
-        let https = env_var("PIXELHEART_HTTPS", "LUMIERE_HTTPS")
-            .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
-            .unwrap_or(false);
+        let https = env_bool("PIXELHEART_HTTPS", "LUMIERE_HTTPS").unwrap_or(false);
 
         let default_port = if production {
             if https { 443 } else { 80 }
@@ -74,6 +85,9 @@ impl AppConfig {
             env_var("PIXELHEART_PERSIST_DIR", "LUMIERE_PERSIST_DIR")
                 .unwrap_or_else(|| "persist".into()),
         );
+        let install_dir = PathBuf::from(
+            env::var("PIXELHEART_INSTALL_DIR").unwrap_or_else(|_| "/opt/pixelheart".into()),
+        );
         let audio_dir = PathBuf::from(
             env_var("PIXELHEART_AUDIO_DIR", "LUMIERE_AUDIO_DIR").unwrap_or_else(|| "audio".into()),
         );
@@ -99,17 +113,42 @@ impl AppConfig {
             .and_then(|s| parse_mac(&s))
             .unwrap_or([0x1A, 0x2B, 0x3C, 0x4D, 0x5F, 0xFF]);
 
-        let homekit_enabled = env_var("PIXELHEART_HOMEKIT_DISABLED", "LUMIERE_HOMEKIT_DISABLED")
-            .map(|v| !matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
-            .unwrap_or(true);
+        let homekit_enabled =
+            !env_bool("PIXELHEART_HOMEKIT_DISABLED", "LUMIERE_HOMEKIT_DISABLED").unwrap_or(false);
 
         let drop_user =
             env_var("PIXELHEART_DROP_USER", "LUMIERE_DROP_USER").filter(|s| !s.trim().is_empty());
 
         let headless = env::args().any(|a| a == "--headless")
-            || env_var("PIXELHEART_HEADLESS", "LUMIERE_HEADLESS")
+            || env_bool("PIXELHEART_HEADLESS", "LUMIERE_HEADLESS").unwrap_or(false);
+
+        let mock_wifi = env::args().any(|a| a == "--mock-wifi")
+            || env::var("PIXELHEART_MOCK_WIFI")
                 .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
                 .unwrap_or(false);
+
+        let default_provisioning = cfg!(all(
+            target_os = "linux",
+            any(target_arch = "arm", target_arch = "aarch64")
+        )) || mock_wifi;
+        let provisioning_enabled = env::var("PIXELHEART_PROVISIONING")
+            .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+            .unwrap_or(default_provisioning);
+
+        let wifi_iface =
+            env::var("PIXELHEART_WIFI_IFACE").unwrap_or_else(|_| "wlan0".into());
+        let mock_wifi_password =
+            env::var("PIXELHEART_MOCK_WIFI_PASSWORD").unwrap_or_else(|_| "secret123".into());
+        let mock_wifi_ip =
+            env::var("PIXELHEART_MOCK_WIFI_IP").unwrap_or_else(|_| "192.168.1.42".into());
+
+        let update_manifest_url = env::var("PIXELHEART_UPDATE_MANIFEST_URL")
+            .unwrap_or_else(|_| "https://pixelheart.io/releases/latest.json".into());
+        let update_pubkey_b64 = env::var("PIXELHEART_UPDATE_PUBKEY")
+            .ok()
+            .filter(|s| !s.trim().is_empty());
+        let update_restart_cmd = env::var("PIXELHEART_UPDATE_RESTART_CMD")
+            .unwrap_or_else(|_| "systemctl restart pixelheart.service".into());
 
         Self {
             production,
@@ -121,6 +160,7 @@ impl AppConfig {
             longitude,
             fps,
             persist_dir,
+            install_dir,
             audio_dir,
             client_dir,
             volume_command,
@@ -131,6 +171,14 @@ impl AppConfig {
             homekit_enabled,
             drop_user,
             headless,
+            wifi_iface,
+            provisioning_enabled,
+            mock_wifi,
+            mock_wifi_password,
+            mock_wifi_ip,
+            update_manifest_url,
+            update_pubkey_b64,
+            update_restart_cmd,
         }
     }
 }
